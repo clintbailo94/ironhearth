@@ -57,3 +57,21 @@ export function clearSavedGame() {
     // ignore
   }
 }
+
+// r12: raw access for the Google cloud copy
+export function getRawSave() {
+  try {
+    return localStorage.getItem(SAVE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setRawSave(raw) {
+  try {
+    localStorage.setItem(SAVE_KEY, raw);
+    return true;
+  } catch {
+    return false;
+  }
+}

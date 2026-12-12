@@ -154,6 +154,86 @@ export class HouseTank {
     for (const child of [...this.group.children]) this.body.add(child);
     this.group.add(this.body);
     this._buildTrackMarks();
+    this._buildFloatTubes();
+  }
+
+  // r12: inflatable buoyancy tubes (rubber-boat style) that blow up around the hull when afloat
+  _buildFloatTubes() {
+    const g = new THREE.Group();
+    g.position.set(0, 1.62, 0);
+    g.visible = false;
+    const X = 2.12, R = 0.43;
+    const pts = [
+      [X, 0, 5.35], [X, 0, 2.0], [X, 0, -1.5], [X, 0.02, -3.6], [1.55, 0.06, -4.95], [0, 0.1, -5.45],
+      [-1.55, 0.06, -4.95], [-X, 0.02, -3.6], [-X, 0, -1.5], [-X, 0, 2.0], [-X, 0, 5.35],
+    ].map(([x, y, z]) => new THREE.Vector3(x, y, z));
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    const rubber = new THREE.MeshStandardMaterial({ color: 0x69717b, roughness: 0.5, metalness: 0.05 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x17191c, roughness: 0.8, metalness: 0.05 });
+    const orange = new THREE.MeshStandardMaterial({ color: 0xe0601c, roughness: 0.55, metalness: 0.05 });
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 140, R, 16, false), rubber);
+    tube.castShadow = true;
+    g.add(tube);
+    // Rubbing strake along the lower outside of the tube
+    const strakeCurve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p.x * 1.07, p.y - 0.2, p.z * 1.02)), false, 'centripetal');
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(strakeCurve, 120, 0.075, 8, false), dark));
+    // Orange safety stripe high on the tube
+    const stripeCurve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p.x * 1.1, p.y + 0.2, p.z * 1.025)), false, 'centripetal');
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(stripeCurve, 120, 0.075, 8, false), orange));
+    // Grab lifeline on top, held by small patches
+    const ropeCurve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p.x * 1.0, p.y + 0.46, p.z)), false, 'centripetal');
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(ropeCurve, 120, 0.022, 6, false), dark));
+    for (let i = 1; i < 14; i++) {
+      const pt = ropeCurve.getPointAt(i / 14);
+      const patch = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.08, 8), dark);
+      patch.position.copy(pt);
+      patch.position.y -= 0.04;
+      g.add(patch);
+    }
+    // Rounded end caps at the stern and dark seam bands between the air chambers
+    for (const sx of [-1, 1]) {
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(R, 16, 10), rubber);
+      cap.position.set(sx * X, 0, 5.35);
+      g.add(cap);
+      for (const z of [3.2, 0.4, -2.4]) {
+        const band = new THREE.Mesh(new THREE.TorusGeometry(R + 0.008, 0.02, 6, 20), dark);
+        band.position.set(sx * X, 0, z);
+        g.add(band);
+      }
+    }
+    this.group.add(g);
+    this.floatTubes = g;
+    this._tubeInflate = 0;
+  }
+
+  _updateRetractables(dt) {
+    // Rear stair: folds up + slides in when moving or afloat
+    const st = this.rearStair;
+    if (st) {
+      const want = this.targetMoving || this.speed > 0.3 || this.floating ? 1 : 0;
+      st.r += Math.sign(want - st.r) * Math.min(Math.abs(want - st.r), dt * 0.8);
+      const fold = Math.min(1, st.r / 0.55);
+      const slide = Math.max(0, (st.r - 0.55) / 0.45);
+      const ef = fold * fold * (3 - 2 * fold);
+      const es = slide * slide * (3 - 2 * slide);
+      st.pivot.rotation.x = -st.ang * ef;
+      st.pivot.position.y = st.topY - 0.24 * es;
+      st.pivot.position.z = st.topZ - 1.38 * es;
+      st.rails.scale.y = Math.max(0.02, 1 - fold * 1.6);
+      st.rails.visible = fold < 0.6;
+    }
+    // Float tubes inflate when afloat
+    const ft = this.floatTubes;
+    if (ft) {
+      const want = this.floating ? 1 : 0;
+      this._tubeInflate += Math.sign(want - this._tubeInflate) * Math.min(Math.abs(want - this._tubeInflate), dt * 0.45);
+      const k = this._tubeInflate;
+      ft.visible = k > 0.01;
+      if (ft.visible) {
+        const e = k * k * (3 - 2 * k);
+        ft.scale.set(0.8 + 0.2 * e, 0.12 + 0.88 * e, 0.97 + 0.03 * e);
+      }
+    }
   }
 
   _mergeStaticExterior() {
@@ -895,15 +975,15 @@ export class HouseTank {
         metalness: 0.55,
       });
       const solarFrame = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.10, 2.15), trimMat);
-      solarFrame.position.set(0.15, 5.30, 1.55);
+      solarFrame.position.set(0.40, 5.30, 1.95);
       this.group.add(solarFrame);
       const centerPanel = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.05, 2.02), solarMat);
-      centerPanel.position.set(0.15, 5.36, 1.55);
+      centerPanel.position.set(0.40, 5.36, 1.95);
       this.group.add(centerPanel);
 
       // Left hinged solar wing
       this.solarWingL = new THREE.Group();
-      this.solarWingL.position.set(-0.56, 5.36, 1.55);
+      this.solarWingL.position.set(-0.31, 5.36, 1.95);
       const wingLMesh = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.05, 1.96), solarMat);
       wingLMesh.position.set(-0.62, 0, 0);
       this.solarWingL.add(wingLMesh);
@@ -911,7 +991,7 @@ export class HouseTank {
 
       // Right hinged solar wing
       this.solarWingR = new THREE.Group();
-      this.solarWingR.position.set(0.86, 5.36, 1.55);
+      this.solarWingR.position.set(1.11, 5.36, 1.95);
       const wingRMesh = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.05, 1.96), solarMat);
       wingRMesh.position.set(0.62, 0, 0);
       this.solarWingR.add(wingRMesh);
@@ -971,6 +1051,18 @@ export class HouseTank {
           post.position.set(sx, 5.52, sz);
           this.group.add(post);
         }
+      }
+      // r12: front rail segments either side of the turret (roof deck is walkable)
+      for (const sx of [-1, 1]) {
+        for (const ry of [railYTop, railYMid]) {
+          const fb = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.76, 8), trimMat);
+          fb.rotation.z = Math.PI / 2;
+          fb.position.set(sx * 1.38, ry, -1.42);
+          this.group.add(fb);
+        }
+        const fp = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.65, 8), trimMat);
+        fp.position.set(sx * 1.0, 5.52, -1.42);
+        this.group.add(fp);
       }
       // Rear transverse rail
       for (const ry of [railYTop, railYMid]) {
@@ -1065,6 +1157,16 @@ export class HouseTank {
       const stairMat = new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.6, metalness: 0.75 });
       const noseMat = new THREE.MeshStandardMaterial({ color: 0xb58a1c, roughness: 0.6, metalness: 0.3 });
       const topY = 1.02, topZ = 5.9, botY = 0.05, botZ = 6.78;
+      // r12: the stair folds up and slides in under the bump box while driving / afloat
+      const stairPivot = new THREE.Group();
+      stairPivot.position.set(doorX, topY, topZ);
+      stairPivot.userData.noMerge = true;
+      const stairC = new THREE.Group();
+      stairC.position.set(-doorX, -topY, -topZ);
+      stairPivot.add(stairC);
+      const stairRails = new THREE.Group();
+      stairC.add(stairRails);
+      this.group.add(stairPivot);
       const run = Math.hypot(botZ - topZ, topY - botY);
       const ang = Math.atan2(topY - botY, botZ - topZ);
       for (const sx of [-0.5, 0.5]) {
@@ -1072,7 +1174,7 @@ export class HouseTank {
         stringer.position.set(doorX + sx, (topY + botY) / 2, (topZ + botZ) / 2);
         stringer.rotation.x = ang;
         stringer.castShadow = true;
-        this.group.add(stringer);
+        stairC.add(stringer);
       }
       for (let st = 0; st < 3; st++) {
         const f = (st + 1) / 4;
@@ -1082,15 +1184,15 @@ export class HouseTank {
         tread.position.set(doorX, ty, tz);
         tread.castShadow = true;
         tread.receiveShadow = true;
-        this.group.add(tread);
+        stairC.add(tread);
         const nose = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.05, 0.035), noseMat);
         nose.position.set(doorX, ty + 0.002, tz + 0.12);
-        this.group.add(nose);
+        stairC.add(nose);
         for (let k = -2; k <= 2; k++) {
           const slot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, 0.16), new THREE.MeshBasicMaterial({ color: 0x0d0f11 }));
           slot.position.set(doorX + k * 0.18, ty + 0.001, tz - 0.01);
           slot.scale.y = 1.02;
-          this.group.add(slot);
+          stairC.add(slot);
         }
       }
       // Hand rails: posts at top and bottom, sloped rail between
@@ -1098,18 +1200,19 @@ export class HouseTank {
         for (const [py, pz] of [[topY, topZ + 0.06], [botY + 0.25, botZ - 0.12]]) {
           const post = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.9, 8), chromeMat);
           post.position.set(doorX + sx, py + 0.45, pz);
-          this.group.add(post);
+          stairRails.add(post);
         }
         const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, run - 0.05, 8), chromeMat);
         rail.position.set(doorX + sx, (topY + botY + 0.25) / 2 + 0.9, (topZ + botZ - 0.06) / 2);
         rail.rotation.x = Math.PI / 2 - ang;
         rail.rotation.x = -(Math.PI / 2 - ang);
-        this.group.add(rail);
+        stairRails.add(rail);
       }
       // Landing platform under the door
       const landing = new THREE.Mesh(makeBevelBox(1.1, 0.06, 0.22, 0.015), stairMat);
       landing.position.set(doorX, topY + 0.02, 5.86);
       this.group.add(landing);
+      this.rearStair = { pivot: stairPivot, rails: stairRails, ang, topY, topZ, r: 0 };
     }
 
     // =========================================================================
@@ -1260,21 +1363,21 @@ export class HouseTank {
     this.group.add(this.beaconLight);
 
     // Twin reactor exhaust stacks with heat shields
-    const exhaustBox = new THREE.Mesh(makeBevelBox(0.92, 0.44, 1.45, 0.04), trimMat);
-    exhaustBox.position.set(-1.12, 5.42, 2.95);
+    const exhaustBox = new THREE.Mesh(makeBevelBox(0.62, 0.44, 1.45, 0.04), trimMat); // r12: slimmer, leaves a walkway
+    exhaustBox.position.set(-1.28, 5.42, 2.95);
     this.group.add(exhaustBox);
 
     for (const ez of [2.58, 3.28]) {
       const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 1.35, 12), darkMetal);
-      stack.position.set(-1.12, 6.18, ez);
+      stack.position.set(-1.28, 6.18, ez);
       this.group.add(stack);
 
       const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.78, 12, 1, true), rustAccentMat);
-      shield.position.set(-1.12, 6.02, ez);
+      shield.position.set(-1.28, 6.02, ez);
       this.group.add(shield);
 
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.05, 10), trimMat);
-      cap.position.set(-1.12, 6.90, ez + 0.04);
+      cap.position.set(-1.28, 6.90, ez + 0.04);
       cap.rotation.x = 0.25;
       this.group.add(cap);
     }
@@ -1283,7 +1386,7 @@ export class HouseTank {
     for (let i = 0; i < 10; i++) {
       const ez = i % 2 === 0 ? 2.58 : 3.28;
       const puff = makePuffSprite(0xb9c2ca, 0.7, 0.12);
-      puff.position.set(-1.12, 6.95, ez);
+      puff.position.set(-1.28, 6.95, ez);
       this.group.add(puff);
       this.exhaustParticles.push({ mesh: puff, phase: i / 10, baseZ: ez });
     }
@@ -1524,6 +1627,7 @@ export class HouseTank {
       this._tmpQuat.multiply(this._tmpSwayQuat);
     }
 
+    this._updateRetractables(dt);
     this.group.position.copy(pos).addScaledVector(right, this.lateralPush);
     this.group.quaternion.slerp(this._tmpQuat, Math.min(1, dt * 8));
     this.group.updateMatrixWorld(false);
@@ -1593,7 +1697,7 @@ export class HouseTank {
     for (const p of this.exhaustParticles) {
       p.phase = (p.phase + dt * (0.38 + speedFrac * 0.55)) % 1;
       p.mesh.position.set(
-        -1.12 + Math.sin(p.phase * 6.5 + p.baseZ) * 0.12,
+        -1.28 + Math.sin(p.phase * 6.5 + p.baseZ) * 0.12,
         6.92 + p.phase * 2.1,
         p.baseZ + p.phase * (0.55 + speedFrac * 1.45)
       );

@@ -53,6 +53,7 @@
       <div class="telemetry" id="hud-telemetry">Day 1 · 10:05 · 0.0 mi · Blizzard · -52°C · Reactor ∞</div>
       <div class="top-actions">
         <button id="btn-speed" class="pill-btn" title="Cycle game speed (1x / 2x / 4x)">1×</button>
+        <button id="btn-world" class="pill-btn no-touch" title="Weather, time &amp; location (O)">☀ More</button>
         <button id="btn-stats" class="pill-btn touch-only" title="Survivor stats">♥</button>
         <button id="btn-pause" class="pill-btn" title="Pause Menu (Esc)">❚❚</button>
       </div>
@@ -122,6 +123,7 @@
         <button class="touch-btn" data-key="KeyJ">Dog bark</button>
         <button class="touch-btn" data-key="KeyZ">Sleep</button>
         <button class="touch-btn" data-key="Tab">Status</button>
+        <button class="touch-btn wide" id="touch-world">☀ Weather · Time · Place</button>
         <button class="touch-btn" id="touch-fullscreen">Full screen</button>
       </div>
     </div>
@@ -137,6 +139,7 @@
         </div>
         <button id="btn-continue-save" class="btn-secondary hidden">Continue Saved Journey</button>
       </div>
+      <div class="gacct" data-gacct></div>
 
       <div class="setup-grid">
         <label>
@@ -249,7 +252,7 @@
       </div>
 
       <div class="setup-footer">
-        <div class="setup-hint" id="setup-hint">Uranium Reactor ∞ · Real-world journeys · Gears 2.5 / 10 / 25 mph · Floats at sea</div>
+        <div class="setup-hint" id="setup-hint">Uranium Reactor ∞ · Real-world journeys · Gears 2.5 / 10 / 25 mph · Floats at sea · <a href="privacy.html" target="_blank" rel="noopener" style="color:inherit">Privacy</a></div>
         <button id="btn-start-game" class="btn-primary">LAUNCH IRONHEARTH</button>
       </div>
     </div>
@@ -372,10 +375,49 @@
           </select>
         </label>
       </div>
+      <div class="gacct" data-gacct></div>
       <div class="pause-actions">
         <button id="btn-resume" class="btn-primary">Resume</button>
         <button id="btn-save-now" class="btn-secondary">Save Now</button>
         <button id="btn-quit-setup" class="btn-danger">Quit to Setup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- r12: WORLD PANEL (weather / time of day / location) -->
+  <div id="world-modal" class="modal-backdrop hidden">
+    <div class="modal-card glass world-card">
+      <div class="brand-md">WEATHER · TIME · PLACE</div>
+      <div class="settings-list">
+        <label>
+          <span>Weather</span>
+          <select id="wp-weather"></select>
+        </label>
+        <label>
+          <span>Time of day <strong id="wp-time-val">12:00</strong></span>
+          <input id="wp-time" type="range" min="0" max="23.75" step="0.25" value="12" />
+        </label>
+        <div class="wp-hours">
+          <button type="button" class="pill-btn" data-hour="6">Sunrise</button>
+          <button type="button" class="pill-btn" data-hour="12">Noon</button>
+          <button type="button" class="pill-btn" data-hour="18.5">Sunset</button>
+          <button type="button" class="pill-btn" data-hour="23">Night</button>
+        </div>
+        <div id="wp-city-wrap">
+          <label>
+            <span>Move IRONHEARTH to a city</span>
+            <input id="wp-city" type="text" placeholder="Type a city, e.g. Tokyo" maxlength="40" autocomplete="off" />
+          </label>
+          <div id="wp-city-results" class="wp-city-results"></div>
+        </div>
+        <label id="wp-terrain-wrap" class="hidden">
+          <span>Terrain</span>
+          <select id="wp-terrain"></select>
+        </label>
+        <p id="wp-msg" class="wp-msg"></p>
+      </div>
+      <div class="pause-actions">
+        <button id="wp-close" class="btn-primary">Done</button>
       </div>
     </div>
   </div>

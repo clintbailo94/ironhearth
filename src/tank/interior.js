@@ -6,11 +6,15 @@ import { mergeStaticMeshes } from '../graphics/mergeStatic.js';
 const CROP_NAMES = ['Potatoes & Greens', 'Beans & Herbs'];
 export const LOWER_FLOOR_Y = 1.00;
 export const UPPER_FLOOR_Y = 3.15;
+export const ROOF_Y = 5.25; // r12: walkable roof deck
 
 export class TankInterior {
   constructor(tankGroup, textures) {
     this.group = new THREE.Group();
     tankGroup.add(this.group);
+    // r12: window frames + steel guard bars live on an always-visible shell group (seen from outside too)
+    this.shellGroup = new THREE.Group();
+    tankGroup.add(this.shellGroup);
     this.textures = textures;
 
     // AABB collision boxes in tank-local coordinates
@@ -179,15 +183,381 @@ export class TankInterior {
     this._buildUpperStorey();
     this._buildRearBumpSpace();
     this._buildCozyDetailsAndDecals();
+    this._buildRoofDeck();
+    this._buildCozyExtras();
     this._buildLighting();
     this._mergeStaticInterior();
     this._applyBodyScale();
+  }
+
+  // r12: roof hatch ladder (upper deck) + a cosy roof deck: decking, deck chair, side table, lantern, plants, fairy lights.
+  // Everything on the roof is on shellGroup so it is visible from outside (and merged into few draw calls).
+  _buildRoofDeck() {
+    const R = ROOF_Y;
+    const sh = this.shellGroup;
+    const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = sh) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    };
+    const steel = new THREE.MeshStandardMaterial({ color: 0x2a3038, roughness: 0.55, metalness: 0.75 });
+    const yellow = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.5, metalness: 0.4 });
+    const hx = -0.35, hz = 0.42; // hatch centre
+
+    // --- Inside: ladder from the upper deck up to a ceiling hatch ---
+    for (const lx of [hx - 0.24, hx + 0.24]) {
+      add(new THREE.CylinderGeometry(0.026, 0.026, 1.9, 8), steel, lx, UPPER_FLOOR_Y + 0.95, hz, 0, 0, 0, this.group);
+    }
+    for (let r = 0; r < 6; r++) {
+      add(new THREE.CylinderGeometry(0.02, 0.02, 0.48, 8), yellow, hx, UPPER_FLOOR_Y + 0.3 + r * 0.3, hz, 0, 0, Math.PI / 2, this.group);
+    }
+    // ceiling hatch frame (seen from inside) + daylight square
+    for (const [w, d, ox, oz] of [[0.74, 0.08, 0, -0.33], [0.74, 0.08, 0, 0.33], [0.08, 0.74, -0.33, 0], [0.08, 0.74, 0.33, 0]]) {
+      add(new THREE.BoxGeometry(w, 0.1, d), steel, hx + ox, 4.98, hz + oz, 0, 0, 0, this.group);
+    }
+    this._addCollider(hx - 0.28, hx + 0.28, UPPER_FLOOR_Y, 5.0, hz - 0.05, hz + 0.05, 'roof_ladder');
+    this.interactables.push({
+      id: 'roof_ladder_up', type: 'ladder', pos: new THREE.Vector3(hx, UPPER_FLOOR_Y + 1.5, hz), radius: 1.6,
+      data: { dir: 'roof' }, labelFn: () => 'E: Climb up to the Roof Deck',
+    });
+
+    // --- Roof: open hatch with coaming + propped lid ---
+    for (const [w, d, ox, oz] of [[0.78, 0.1, 0, -0.34], [0.78, 0.1, 0, 0.34], [0.1, 0.78, -0.34, 0], [0.1, 0.78, 0.34, 0]]) {
+      add(new THREE.BoxGeometry(w, 0.16, d), steel, hx + ox, R + 0.08, hz + oz);
+    }
+    add(new THREE.PlaneGeometry(0.6, 0.6), new THREE.MeshBasicMaterial({ color: 0x0c0d0f }), hx, R + 0.02, hz, -Math.PI / 2);
+    add(new THREE.BoxGeometry(0.74, 0.05, 0.74), steel, hx, R + 0.5, hz + 0.39 + 0.02, -1.45, 0, 0);
+    this.interactables.push({
+      id: 'roof_hatch_down', type: 'ladder', pos: new THREE.Vector3(hx, R + 0.6, hz), radius: 1.5,
+      data: { dir: 'fromRoof' }, labelFn: () => 'E: Climb down the hatch',
+    });
+
+    // --- Roof: rear wooden deck (cosy corner) ---
+    const deckCanvas = document.createElement('canvas');
+    deckCanvas.width = 256; deckCanvas.height = 128;
+    const dc = deckCanvas.getContext('2d');
+    for (let i = 0; i < 8; i++) {
+      const v = 120 + ((i * 37) % 30);
+      dc.fillStyle = `rgb(${v},${Math.round(v * 0.66)},${Math.round(v * 0.4)})`;
+      dc.fillRect(0, i * 16, 256, 15);
+      dc.fillStyle = 'rgba(40,22,10,0.9)';
+      dc.fillRect(0, i * 16 + 15, 256, 1);
+      for (let k = 0; k < 6; k++) { dc.fillStyle = 'rgba(70,40,18,0.25)'; dc.fillRect((k * 53 + i * 29) % 256, i * 16 + 3, 40, 1); }
+    }
+    const deckTex = new THREE.CanvasTexture(deckCanvas);
+    deckTex.colorSpace = THREE.SRGBColorSpace;
+    const deckMat = new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.85 });
+    add(new THREE.BoxGeometry(3.3, 0.04, 1.2), deckMat, 0, R + 0.02, 3.66);
+
+    // Outdoor rug under the chair
+    const rugCanvas = document.createElement('canvas');
+    rugCanvas.width = 128; rugCanvas.height = 96;
+    const rc = rugCanvas.getContext('2d');
+    rc.fillStyle = '#8c3b2a'; rc.fillRect(0, 0, 128, 96);
+    rc.strokeStyle = '#e8c58a'; rc.lineWidth = 5; rc.strokeRect(8, 8, 112, 80);
+    rc.strokeStyle = '#2f5d62'; rc.lineWidth = 3; rc.strokeRect(18, 18, 92, 60);
+    for (let i = 0; i < 5; i++) { rc.fillStyle = i % 2 ? '#e8c58a' : '#2f5d62'; rc.beginPath(); rc.arc(30 + i * 17, 48, 5, 0, 7); rc.fill(); }
+    const rugTex = new THREE.CanvasTexture(rugCanvas);
+    rugTex.colorSpace = THREE.SRGBColorSpace;
+    add(new THREE.PlaneGeometry(1.3, 0.95), new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.95 }), 0.1, R + 0.045, 3.66, -Math.PI / 2);
+
+    // Deck chair (wooden frame + striped canvas sling + knitted blanket), facing the rear view
+    const cx = 0.05, cz = 3.62;
+    const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.7 });
+    const stripeCanvas = document.createElement('canvas');
+    stripeCanvas.width = 64; stripeCanvas.height = 8;
+    const sc = stripeCanvas.getContext('2d');
+    ['#e8673a', '#f5e9d3', '#2f6f73', '#f5e9d3'].forEach((c, i) => { sc.fillStyle = c; sc.fillRect(i * 16, 0, 16, 8); });
+    const stripeTex = new THREE.CanvasTexture(stripeCanvas);
+    stripeTex.colorSpace = THREE.SRGBColorSpace;
+    const canvasMat = new THREE.MeshStandardMaterial({ map: stripeTex, roughness: 0.9, side: THREE.DoubleSide });
+    const chair = new THREE.Group();
+    chair.position.set(cx, R + 0.04, cz);
+    sh.add(chair);
+    for (const sx of [-0.3, 0.3]) {
+      add(new THREE.BoxGeometry(0.04, 0.05, 1.0), wood, sx, 0.28, 0.0, -0.45, 0, 0, chair);   // back leg / rail
+      add(new THREE.BoxGeometry(0.04, 0.05, 0.62), wood, sx, 0.22, 0.12, 0.62, 0, 0, chair);  // front leg
+      add(new THREE.BoxGeometry(0.05, 0.04, 0.5), wood, sx, 0.46, 0.16, 0, 0, 0, chair);      // armrest
+    }
+    add(new THREE.BoxGeometry(0.64, 0.04, 0.04), wood, 0, 0.06, 0.42, 0, 0, 0, chair);
+    add(new THREE.BoxGeometry(0.64, 0.04, 0.04), wood, 0, 0.62, -0.42, 0, 0, 0, chair);
+    // canvas sling: seat + back
+    add(new THREE.PlaneGeometry(0.56, 0.6), canvasMat, 0, 0.26, 0.22, -Math.PI / 2 + 0.28, 0, Math.PI / 2, chair);
+    add(new THREE.PlaneGeometry(0.56, 0.62), canvasMat, 0, 0.5, -0.24, -0.55, 0, Math.PI / 2, chair);
+    // folded knitted blanket + cushion
+    add(new THREE.BoxGeometry(0.5, 0.08, 0.34), new THREE.MeshStandardMaterial({ color: 0xb8433a, roughness: 0.95 }), 0.02, 0.33, 0.26, 0.28, 0, 0, chair);
+    add(new THREE.BoxGeometry(0.42, 0.24, 0.1), new THREE.MeshStandardMaterial({ color: 0xe9dcc3, roughness: 0.95 }), 0, 0.56, -0.2, -0.55, 0, 0, chair);
+    this._addCollider(cx - 0.34, cx + 0.34, R, R + 0.9, cz - 0.5, cz + 0.48, 'roof_chair');
+    this.interactables.push({
+      id: 'roof_chair', type: 'lounge', pos: new THREE.Vector3(cx, R + 0.5, cz), radius: 1.6,
+      data: { pose: 'roofChair' }, labelFn: () => 'E: Sit in the deck chair',
+    });
+
+    // Little side table with a mug, a book and a lantern
+    const tx = 0.74, tz = 3.5;
+    add(new THREE.CylinderGeometry(0.24, 0.24, 0.03, 16), wood, tx, R + 0.5, tz);
+    add(new THREE.CylinderGeometry(0.025, 0.03, 0.48, 8), wood, tx, R + 0.26, tz);
+    add(new THREE.CylinderGeometry(0.16, 0.18, 0.03, 12), wood, tx, R + 0.035, tz);
+    add(new THREE.CylinderGeometry(0.04, 0.035, 0.09, 10), new THREE.MeshStandardMaterial({ color: 0x2f6f73, roughness: 0.5 }), tx - 0.1, R + 0.56, tz + 0.06);
+    add(new THREE.BoxGeometry(0.16, 0.03, 0.22), new THREE.MeshStandardMaterial({ color: 0x7a2e2e, roughness: 0.8 }), tx + 0.08, R + 0.53, tz - 0.08, 0, 0.3, 0);
+    const lanternGlow = new THREE.MeshStandardMaterial({ color: 0xffc77a, emissive: 0xffa33a, emissiveIntensity: 2.2, roughness: 0.4 });
+    add(new THREE.CylinderGeometry(0.055, 0.055, 0.13, 10), lanternGlow, tx + 0.06, R + 0.6, tz + 0.1);
+    add(new THREE.CylinderGeometry(0.075, 0.075, 0.02, 10), steel, tx + 0.06, R + 0.68, tz + 0.1);
+    add(new THREE.CylinderGeometry(0.075, 0.075, 0.02, 10), steel, tx + 0.06, R + 0.525, tz + 0.1);
+    add(new THREE.TorusGeometry(0.04, 0.006, 4, 10, Math.PI), steel, tx + 0.06, R + 0.69, tz + 0.1);
+    this._addCollider(tx - 0.26, tx + 0.26, R, R + 0.6, tz - 0.26, tz + 0.26);
+
+    // Potted plants in the rear corners
+    const pot = new THREE.MeshStandardMaterial({ color: 0xa4552e, roughness: 0.85 });
+    const leaf = new THREE.MeshStandardMaterial({ color: 0x3f7d3a, roughness: 0.8 });
+    const leaf2 = new THREE.MeshStandardMaterial({ color: 0x5c9a45, roughness: 0.8 });
+    for (const [px, pz] of [[-1.42, 4.02], [-0.62, 4.06], [0.86, 4.06]]) {
+      add(new THREE.CylinderGeometry(0.17, 0.13, 0.3, 10), pot, px, R + 0.15, pz);
+      for (let k = 0; k < 5; k++) {
+        const a = k * 1.26;
+        add(new THREE.IcosahedronGeometry(0.13 - k * 0.012, 0), k % 2 ? leaf : leaf2, px + Math.cos(a) * 0.08, R + 0.38 + k * 0.05, pz + Math.sin(a) * 0.08);
+      }
+      this._addCollider(px - 0.2, px + 0.2, R, R + 0.6, pz - 0.2, pz + 0.2);
+    }
+
+    // Warm fairy lights strung along the top rails (sagging between stanchions)
+    const bulbMat = new THREE.MeshStandardMaterial({ color: 0xffe0a8, emissive: 0xffb04a, emissiveIntensity: 2.6 });
+    const wireMat = new THREE.MeshBasicMaterial({ color: 0x1a1a1a });
+    const string = (x0, z0, x1, z1) => {
+      const n = Math.max(4, Math.round(Math.hypot(x1 - x0, z1 - z0) / 0.3));
+      const pts = [];
+      for (let i = 0; i <= n; i++) {
+        const t = i / n;
+        const seg = (t * 4) % 1;
+        pts.push(new THREE.Vector3(x0 + (x1 - x0) * t, 5.8 - Math.sin(seg * Math.PI) * 0.12, z0 + (z1 - z0) * t));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      add(new THREE.TubeGeometry(curve, n * 3, 0.006, 3, false), wireMat, 0, 0, 0);
+      for (let i = 1; i < n; i++) add(new THREE.SphereGeometry(0.028, 6, 4), bulbMat, pts[i].x, pts[i].y - 0.03, pts[i].z);
+    };
+    string(-1.76, 2.85, -1.76, 4.28);
+    string(-1.76, 4.28, 1.76, 4.28);
+    string(1.76, 4.28, 1.76, 2.85);
+
+    // Roof colliders for the turret ring, solar array base and rain funnel
+    this._addCollider(-0.94, 0.94, R, R + 1.2, -1.69, 0.19, 'roof_turret');
+    this._addCollider(-0.31, 1.11, R, R + 0.4, 0.86, 3.04, 'roof_solar');
+    this._addCollider(-1.59, -0.97, R, R + 1.6, 2.22, 3.68, 'roof_exhaust');
+    this._addCollider(1.2, 1.58, R, R + 1.0, 3.45, 3.85, 'roof_mast');
+    this._addCollider(0.85, 1.45, R, R + 1.0, 2.65, 3.25, 'roof_funnel');
+    // Side ladder top (right rear) - climb down to the ground when stopped
+    this.interactables.push({
+      id: 'roof_side_ladder', type: 'roof_side_down', pos: new THREE.Vector3(1.6, R + 0.6, 3.78), radius: 1.3,
+      labelFn: () => 'E: Climb down the side ladder',
+    });
+  }
+
+  // r12: extra home comforts — pictures, plants, kettle, mugs, teddy, candles, runner rug, clock, blanket basket.
+  _buildCozyExtras() {
+    const U = UPPER_FLOOR_Y, L = LOWER_FLOOR_Y;
+    const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.receiveShadow = true;
+      this.group.add(m);
+      return m;
+    };
+    const std = (color, rough = 0.7, metal = 0.05) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+    const canvasMat = (w, h, draw) => {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      draw(c.getContext('2d'), w, h);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshStandardMaterial({ map: t, roughness: 0.8 });
+    };
+    const wood = this._mats.wood, darkWood = this._mats.darkWood;
+    const glow = this._mats.warmLed;
+    const leafA = std(0x3f7d3a, 0.8), leafB = std(0x5a9a3c, 0.8), terracotta = std(0xb5562f, 0.85);
+
+    // --- Painted pictures in wooden frames (canvas art, no external images) ---
+    const paintings = [
+      (g, w, h) => { // sunset over hills
+        const sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, '#f6a35c'); sky.addColorStop(0.6, '#f9d08b'); sky.addColorStop(1, '#e9b77a');
+        g.fillStyle = sky; g.fillRect(0, 0, w, h);
+        g.fillStyle = '#fff1c1'; g.beginPath(); g.arc(w * 0.62, h * 0.52, h * 0.14, 0, 7); g.fill();
+        g.fillStyle = '#7a5a8c'; g.beginPath(); g.moveTo(0, h * 0.7); g.quadraticCurveTo(w * 0.3, h * 0.45, w * 0.6, h * 0.68); g.quadraticCurveTo(w * 0.8, h * 0.55, w, h * 0.66); g.lineTo(w, h); g.lineTo(0, h); g.fill();
+        g.fillStyle = '#4b3a5e'; g.beginPath(); g.moveTo(0, h * 0.85); g.quadraticCurveTo(w * 0.5, h * 0.7, w, h * 0.88); g.lineTo(w, h); g.lineTo(0, h); g.fill();
+      },
+      (g, w, h) => { // sea and sailing boat
+        g.fillStyle = '#9fd3e6'; g.fillRect(0, 0, w, h * 0.55);
+        g.fillStyle = '#2f6f8f'; g.fillRect(0, h * 0.55, w, h * 0.45);
+        g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 2;
+        for (let i = 0; i < 6; i++) { g.beginPath(); g.moveTo(10 + i * 18, h * 0.7 + (i % 3) * 9); g.lineTo(26 + i * 18, h * 0.7 + (i % 3) * 9); g.stroke(); }
+        g.fillStyle = '#5b3a22'; g.fillRect(w * 0.38, h * 0.52, w * 0.26, h * 0.06);
+        g.fillStyle = '#fafafa'; g.beginPath(); g.moveTo(w * 0.5, h * 0.18); g.lineTo(w * 0.5, h * 0.5); g.lineTo(w * 0.66, h * 0.5); g.fill();
+        g.fillStyle = '#e8613c'; g.beginPath(); g.moveTo(w * 0.48, h * 0.24); g.lineTo(w * 0.48, h * 0.5); g.lineTo(w * 0.38, h * 0.5); g.fill();
+      },
+      (g, w, h) => { // family photo: two people + dog on a beach (warm sepia)
+        g.fillStyle = '#d9c3a0'; g.fillRect(0, 0, w, h);
+        g.fillStyle = '#c4a57a'; g.fillRect(0, h * 0.62, w, h * 0.38);
+        const person = (x, s, col) => { g.fillStyle = col; g.beginPath(); g.arc(x, h * 0.32, 9 * s, 0, 7); g.fill(); g.fillRect(x - 9 * s, h * 0.38, 18 * s, 34 * s); };
+        person(w * 0.36, 1.05, '#5d4632'); person(w * 0.56, 0.95, '#7b5236');
+        g.fillStyle = '#6b4a2e'; g.fillRect(w * 0.7, h * 0.68, 22, 10); g.beginPath(); g.arc(w * 0.7 + 24, h * 0.66, 6, 0, 7); g.fill();
+        g.strokeStyle = 'rgba(80,50,20,0.25)'; g.lineWidth = 10; g.strokeRect(0, 0, w, h);
+      },
+      (g, w, h) => { // botanical print
+        g.fillStyle = '#f3ead6'; g.fillRect(0, 0, w, h);
+        g.strokeStyle = '#3d6b35'; g.lineWidth = 3; g.beginPath(); g.moveTo(w / 2, h * 0.9); g.quadraticCurveTo(w * 0.45, h * 0.5, w / 2, h * 0.12); g.stroke();
+        g.fillStyle = '#5c8f4a';
+        for (let i = 0; i < 6; i++) { const y = h * (0.25 + i * 0.1); const s = i % 2 ? 1 : -1; g.beginPath(); g.ellipse(w / 2 + s * 16, y, 16, 7, s * 0.5, 0, 7); g.fill(); }
+        g.fillStyle = '#7a6a50'; g.font = '10px serif'; g.fillText('Fern', w / 2 - 10, h * 0.97);
+      },
+    ];
+    const frameMat = darkWood;
+    const picture = (art, x, y, z, ry, pw, ph) => {
+      const grp = new THREE.Group();
+      grp.position.set(x, y, z); grp.rotation.y = ry;
+      const f = new THREE.Mesh(new THREE.BoxGeometry(pw + 0.06, ph + 0.06, 0.03), frameMat); grp.add(f);
+      const art3 = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), canvasMat(128, Math.round(128 * ph / pw), paintings[art]));
+      art3.position.z = 0.017; grp.add(art3);
+      this.group.add(grp);
+    };
+    const LW = -1.62, RW = 1.62; // wall faces (unscaled)
+    picture(0, LW, U + 1.05, 1.35, Math.PI / 2, 0.52, 0.38);      // upper left, between kitchen and workbench
+    picture(2, LW, U + 1.5, 1.35, Math.PI / 2, 0.26, 0.2);        // small family photo above it
+    picture(1, 0.0, U + 1.35, 4.2, Math.PI, 0.5, 0.36);           // upper rear wall, above the hatch
+    picture(3, LW, L + 1.6, 0.98, Math.PI / 2, 0.28, 0.38);      // lower corridor, left wall
+    picture(2, -1.0, L + 1.7, -1.98, 0, 0.3, 0.22);               // bedroom: family photo over the headboard
+
+    // --- Wooden wall clock (upper left) ---
+    {
+      const grp = new THREE.Group();
+      grp.position.set(LW, U + 1.5, 1.0); grp.rotation.y = Math.PI / 2;
+      grp.add(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.03, 20).rotateX(Math.PI / 2), wood));
+      const face = new THREE.Mesh(new THREE.CircleGeometry(0.11, 20), canvasMat(64, 64, (g) => {
+        g.fillStyle = '#f5ecd9'; g.fillRect(0, 0, 64, 64); g.fillStyle = '#3b2a1a';
+        for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283; g.fillRect(32 + Math.sin(a) * 26 - 1.5, 32 - Math.cos(a) * 26 - 1.5, 3, 3); }
+        g.strokeStyle = '#2b1d10'; g.lineWidth = 3; g.beginPath(); g.moveTo(32, 32); g.lineTo(32, 14); g.stroke();
+        g.lineWidth = 2; g.beginPath(); g.moveTo(32, 32); g.lineTo(46, 38); g.stroke();
+      }));
+      face.position.z = 0.017; grp.add(face);
+      this.group.add(grp);
+    }
+
+    // --- Kitchen: whistling kettle on the back burner, mug rail, herb pots on a little shelf ---
+    {
+      const kettleMat = std(0xc0392b, 0.35, 0.3);
+      add(new THREE.SphereGeometry(0.085, 14, 10, 0, 6.283, 0, 1.9), kettleMat, -1.28, U + 0.95, -1.2);
+      add(new THREE.CylinderGeometry(0.012, 0.018, 0.12, 6), kettleMat, -1.2, U + 0.98, -1.2, 0, 0, -0.9);
+      add(new THREE.TorusGeometry(0.06, 0.01, 6, 12, Math.PI), std(0x1f1f1f, 0.6), -1.28, U + 1.03, -1.2, 0, Math.PI / 2, 0);
+      // mug rail with hanging mugs above the counter
+      add(new THREE.CylinderGeometry(0.01, 0.01, 0.7, 6), this._mats.brass, -1.6, U + 1.42, -0.95, Math.PI / 2, 0, 0);
+      const mugCols = [0xe9c46a, 0x2a9d8f, 0xe76f51, 0xf4f1de];
+      mugCols.forEach((c, i) => {
+        const z = -1.24 + i * 0.19;
+        add(new THREE.CylinderGeometry(0.04, 0.036, 0.085, 10), std(c, 0.35), -1.57, U + 1.33, z);
+      });
+      // small shelf with herb pots
+      add(new THREE.BoxGeometry(0.16, 0.025, 0.62), wood, -1.56, U + 1.62, -0.95);
+      for (let i = 0; i < 3; i++) {
+        const z = -1.17 + i * 0.22;
+        add(new THREE.CylinderGeometry(0.045, 0.035, 0.08, 8), terracotta, -1.56, U + 1.675, z);
+        add(new THREE.IcosahedronGeometry(0.06, 0), i % 2 ? leafA : leafB, -1.56, U + 1.75, z);
+      }
+      // fruit bowl on the counter end
+      add(new THREE.SphereGeometry(0.1, 12, 6, 0, 6.283, Math.PI / 2, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.7, side: THREE.DoubleSide }), -1.32, U + 0.97, -0.2);
+      for (const [dx, dz, c] of [[0.03, 0.02, 0xf28c28], [-0.04, -0.02, 0xc0392b], [0.0, -0.05, 0xf28c28], [-0.02, 0.05, 0x8bc34a]]) {
+        add(new THREE.SphereGeometry(0.038, 8, 6), std(c, 0.5), -1.32 + dx, U + 0.95, -0.2 + dz);
+      }
+    }
+
+    // --- Hanging macramé plants ---
+    const hanging = (x, y, z) => {
+      add(new THREE.CylinderGeometry(0.004, 0.004, 0.36, 4), std(0xd8c7a3, 0.9), x, y + 0.18, z);
+      add(new THREE.CylinderGeometry(0.09, 0.065, 0.12, 10), terracotta, x, y - 0.06, z);
+      for (let i = 0; i < 6; i++) {
+        const a = i / 6 * 6.283;
+        add(new THREE.ConeGeometry(0.03, 0.3 + (i % 3) * 0.08, 4), i % 2 ? leafA : leafB, x + Math.cos(a) * 0.08, y - 0.2 - (i % 3) * 0.04, z + Math.sin(a) * 0.08, Math.PI, 0, 0);
+      }
+      add(new THREE.IcosahedronGeometry(0.1, 0), leafB, x, y + 0.02, z);
+    };
+    hanging(-1.42, U + 1.4, 1.75);   // upper, near the workbench
+    hanging(-1.45, L + 1.62, 0.42);  // bedroom corner
+    hanging(-1.42, L + 1.6, 1.9);    // lower corridor
+
+    // --- Tall floor plant in a woven pot (lower corridor, left, against the wall) ---
+    {
+      const px = -1.42, pz = 1.05;
+      add(new THREE.CylinderGeometry(0.16, 0.12, 0.32, 12), std(0xa47c4b, 0.95), px, L + 0.16, pz);
+      add(new THREE.CylinderGeometry(0.012, 0.016, 0.7, 5), darkWood, px, L + 0.6, pz);
+      for (let i = 0; i < 7; i++) {
+        const a = i * 2.4;
+        add(new THREE.SphereGeometry(0.09, 7, 5), i % 2 ? leafA : leafB, px + Math.cos(a) * 0.12, L + 0.75 + i * 0.07, pz + Math.sin(a) * 0.12).scale.set(1, 0.45, 1.6);
+      }
+      this._addCollider(px - 0.2, px + 0.2, L, L + 1.2, pz - 0.2, pz + 0.2);
+    }
+
+    // --- Blanket basket with rolled throws (upper left, under the pictures) ---
+    {
+      const bx = -1.4, bz = 1.4;
+      add(new THREE.CylinderGeometry(0.2, 0.17, 0.34, 14, 1, true), std(0xb08a55, 0.95), bx, U + 0.17, bz);
+      add(new THREE.CircleGeometry(0.17, 14), std(0x7d5d36, 0.95), bx, U + 0.01, bz, -Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.075, 0.075, 0.3, 10), this._mats.plaidThrow, bx - 0.06, U + 0.36, bz, 0.2, 0, Math.PI / 2 - 0.3);
+      add(new THREE.CylinderGeometry(0.07, 0.07, 0.28, 10), std(0xe9dcc3, 0.95), bx + 0.06, U + 0.38, bz + 0.05, -0.3, 0, Math.PI / 2 + 0.4);
+      this._addCollider(bx - 0.22, bx + 0.22, U, U + 0.45, bz - 0.22, bz + 0.22);
+    }
+
+    // --- Striped runner rug down the upper corridor ---
+    {
+      const rug = canvasMat(64, 256, (g, w, h) => {
+        g.fillStyle = '#7c2d12'; g.fillRect(0, 0, w, h);
+        const cols = ['#e9c46a', '#2a9d8f', '#f4f1de', '#264653'];
+        for (let y = 8; y < h - 8; y += 22) { g.fillStyle = cols[(y / 22 | 0) % 4]; g.fillRect(6, y, w - 12, 6); }
+        g.strokeStyle = '#f4f1de'; g.lineWidth = 3; g.strokeRect(3, 3, w - 6, h - 6);
+      });
+      add(new THREE.PlaneGeometry(0.7, 1.4), rug, 0.05, U + 0.014, 1.25, -Math.PI / 2);
+    }
+
+    // --- Bedroom: teddy bear on the bed + a book; candles & flowers on the lower table ---
+    {
+      const fur = std(0x9c6b3f, 0.95);
+      const tx = -0.45, ty = 1.38, tz = -1.15;
+      add(new THREE.SphereGeometry(0.09, 10, 8), fur, tx, ty + 0.09, tz).scale.set(1, 1.1, 0.85);
+      add(new THREE.SphereGeometry(0.065, 10, 8), fur, tx, ty + 0.24, tz);
+      for (const s of [-1, 1]) {
+        add(new THREE.SphereGeometry(0.025, 6, 5), fur, tx + s * 0.05, ty + 0.3, tz);
+        add(new THREE.SphereGeometry(0.035, 6, 5), fur, tx + s * 0.08, ty + 0.03, tz + 0.06);
+        add(new THREE.SphereGeometry(0.03, 6, 5), fur, tx + s * 0.1, ty + 0.13, tz + 0.02);
+      }
+      add(new THREE.SphereGeometry(0.025, 6, 5), std(0xd9b38c, 0.9), tx, ty + 0.23, tz + 0.055);
+      add(new THREE.BoxGeometry(0.16, 0.03, 0.22), std(0x2a6f97, 0.7), -0.75, ty + 0.03, -0.6, 0, 0.4, 0);
+      // fold-down table: candle jar + jam-jar flowers
+      const tbY = 1.745;
+      add(new THREE.CylinderGeometry(0.035, 0.035, 0.08, 10), std(0xf2e6cf, 0.6), 1.48, tbY + 0.04, 1.0);
+      add(new THREE.SphereGeometry(0.012, 6, 5), glow, 1.48, tbY + 0.095, 1.0).scale.set(1, 1.8, 1);
+      add(new THREE.CylinderGeometry(0.03, 0.028, 0.1, 10), new THREE.MeshStandardMaterial({ color: 0xbfe3ea, roughness: 0.1, transparent: true, opacity: 0.6 }), 1.5, tbY + 0.05, 1.62);
+      for (const [dx, dz, c] of [[0, 0, 0xf4a261], [0.03, 0.02, 0xe76f51], [-0.025, 0.02, 0xf9e79f], [0.01, -0.03, 0xc39bd3]]) {
+        add(new THREE.CylinderGeometry(0.003, 0.003, 0.12, 3), leafA, 1.5 + dx * 0.5, tbY + 0.14, 1.62 + dz * 0.5);
+        add(new THREE.SphereGeometry(0.022, 6, 5), std(c, 0.7), 1.5 + dx, tbY + 0.21, 1.62 + dz);
+      }
+    }
+
+    // --- Dog toys by Rusty's bed ---
+    add(new THREE.SphereGeometry(0.045, 10, 8), std(0xd4e157, 0.8), 0.72, L + 0.045, -0.2);
+    {
+      const bone = std(0xf1e7d0, 0.8);
+      add(new THREE.CylinderGeometry(0.018, 0.018, 0.14, 6), bone, 0.9, L + 0.02, 0.15, 0, 0, Math.PI / 2);
+      for (const s of [-1, 1]) for (const k of [-1, 1]) add(new THREE.SphereGeometry(0.022, 6, 5), bone, 0.9 + s * 0.075, L + 0.022, 0.15 + k * 0.018);
+    }
   }
 
   // Slimmer tank (owner request): scale the interior on X and keep collisions/interactions in step.
   _applyBodyScale() {
     const S = BODY_SCALE_X;
     this.group.scale.x = S;
+    this.shellGroup.scale.x = S;
+    mergeStaticMeshes(this.shellGroup, new Set());
     for (const c of this.colliders) {
       c.minX *= S;
       c.maxX *= S;
@@ -532,18 +902,22 @@ export class TankInterior {
 
     const frameMat = this._mats.frame;
     const barMat = this._mats.bar;
+    const gs = new THREE.Group();
+    gs.position.copy(g.position);
+    gs.rotation.y = rotY;
+    this.shellGroup.add(gs);
 
     const topBar = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.08, 0.10), frameMat);
     topBar.position.y = h / 2;
-    g.add(topBar);
+    gs.add(topBar);
     const botBar = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.08, 0.10), frameMat);
     botBar.position.y = -h / 2;
-    g.add(botBar);
+    gs.add(botBar);
     // Side frame posts so every window edge is visibly sealed (no open-looking gap at corners)
     for (const sxp of [-1, 1]) {
       const sideBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, h + 0.08, 0.10), frameMat);
       sideBar.position.x = sxp * (w / 2);
-      g.add(sideBar);
+      gs.add(sideBar);
     }
 
     // REINFORCED EXTERIOR STEEL BARS / MESH GRILLE (bolted on outside face z = -0.055)
@@ -552,12 +926,12 @@ export class TankInterior {
       const bx = -w / 2 + (i / vCount) * w;
       const vBar = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, h, 6), barMat);
       vBar.position.set(bx, 0, -0.055);
-      g.add(vBar);
+      gs.add(vBar);
     }
     for (const fy of [-h * 0.22, h * 0.22]) {
       const hBar = new THREE.Mesh(new THREE.BoxGeometry(w, 0.028, 0.028), barMat);
       hBar.position.set(0, fy, -0.06);
-      g.add(hBar);
+      gs.add(hBar);
     }
 
     // STEEL BLAST SHUTTER (slams down from top frame on B key or when HP < 35%)

@@ -1,6 +1,7 @@
 import { BODY_SCALE_X } from '../tank/dims.js';
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y } from '../tank/interior.js';
+import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from '../tank/interior.js';
+const floorY_ = (f) => (f === 2 ? ROOF_Y : f === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y);
 
 export const INSIDE_PLAYER_RADIUS = 0.24;
 export const DEFAULT_SPAWN_LOCAL = [1.14 * BODY_SCALE_X, LOWER_FLOOR_Y, -2.2];
@@ -292,6 +293,24 @@ export class PlayerController {
 
   climbLadder(dir) {
     this.sound.playLadderClank();
+    if (dir === 'roof') {
+      // r12: up through the ceiling hatch onto the roof deck
+      this.floorLevel = 2;
+      this.localPos.set(-0.95 * BODY_SCALE_X, ROOF_Y, 0.55);
+      this.yaw = Math.PI * 0.85;
+      this.velY = 0;
+      this.onGround = true;
+      this.ensureUnstuck();
+      return;
+    }
+    if (dir === 'fromRoof') {
+      this.floorLevel = 1;
+      this.localPos.set(-0.35 * BODY_SCALE_X, UPPER_FLOOR_Y, 0.95);
+      this.velY = 0;
+      this.onGround = true;
+      this.ensureUnstuck();
+      return;
+    }
     if (dir === 'up') {
       this.floorLevel = 1;
       this.localPos.set(-0.25, UPPER_FLOOR_Y, 1.42);
@@ -361,6 +380,40 @@ export class PlayerController {
     this.sound.playDoor();
   }
 
+  // r12: from the ground, climb the right-rear side ladder straight onto the roof deck
+  climbToRoofFromOutside() {
+    this.mode = 'inside';
+    this.floorLevel = 2;
+    this.localPos.set(1.2 * BODY_SCALE_X, ROOF_Y, 3.78);
+    this.tank.group.add(this.rig);
+    this.yaw = Math.PI / 2;
+    this.pitch = 0;
+    this.velY = 0;
+    this.onGround = true;
+    this.pistolMesh.visible = false;
+    this.handGroup.visible = false;
+    this.heldItem = 'none';
+    this.sound.playLadderClank();
+    this.ensureUnstuck();
+  }
+
+  // r12: from the roof deck, climb down the side ladder to the ground (tank stopped, on land)
+  climbDownSideLadder(theme) {
+    if (!this.tank.isStopped() || this.tank.floating) return false;
+    const ok = this.exitToOutside(theme);
+    if (!ok) return false;
+    const p = new THREE.Vector3(2.6 * BODY_SCALE_X + 0.6, 0, 3.78);
+    this.tank.group.localToWorld(p);
+    this.worldPos.set(p.x, this.route.getHeight(p.x, p.z, theme), p.z);
+    this.yaw = this.tank.headingRad - Math.PI / 2;
+    this.sound.playLadderClank();
+    return true;
+  }
+
+  isOnRoof() {
+    return this.mode === 'inside' && this.floorLevel === 2;
+  }
+
   getWorldPosition(target = new THREE.Vector3()) {
     if (this.mode === 'outside') {
       return target.copy(this.worldPos);
@@ -386,6 +439,7 @@ export class PlayerController {
   getRoomName() {
     if (this.mode === 'turret') return 'Roof Turret';
     if (this.mode === 'outside') return 'Outside';
+    if (this.floorLevel === 2) return 'Roof Deck';
     const z = this.localPos.z;
     const lx = this.localPos.x / BODY_SCALE_X;
     if (this.floorLevel === 1) {
@@ -510,7 +564,7 @@ export class PlayerController {
     }
 
     if (this.mode === 'inside') {
-      const floorY = this.floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y;
+      const floorY = floorY_(this.floorLevel);
       // Gravity & small jump with landing dip
       this.velY -= 11.5 * dt;
       this.localPos.y += this.velY * dt;
@@ -623,6 +677,23 @@ export class PlayerController {
 
   _getInsideOverlap(x, z, py, radius) {
     const pTop = py + 1.65;
+    if (this.floorLevel === 2) {
+      // Roof deck: inside the railings (x +-1.76, z -1.42..4.28 before body scale)
+      let ov = 0;
+      const rx = 1.7 * BODY_SCALE_X - radius * 0.6;
+      if (x < -rx) ov += -rx - x;
+      if (x > rx) ov += x - rx;
+      if (z < -1.38 + radius) ov += -1.38 + radius - z;
+      if (z > 4.24 - radius) ov += z - (4.24 - radius);
+      for (const c of this.interior.colliders) {
+        if (!c.active || c.maxY < ROOF_Y + 0.1) continue;
+        if (pTop <= c.minY || py >= c.maxY - 0.1) continue;
+        const ox = Math.min(x + radius - c.minX, c.maxX - (x - radius));
+        const oz = Math.min(z + radius - c.minZ, c.maxZ - (z - radius));
+        if (ox > 0 && oz > 0) ov += Math.min(ox, oz);
+      }
+      return ov;
+    }
     const inBump = z > 4.25 && this.floorLevel === 0;
     const minX = (inBump ? -1.12 : -1.62) * BODY_SCALE_X + radius;
     const maxX = (inBump ? 1.12 : 1.62) * BODY_SCALE_X - radius;
@@ -659,7 +730,7 @@ export class PlayerController {
 
   ensureUnstuck() {
     if (this.mode !== 'inside') return;
-    const floorY = this.floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y;
+    const floorY = floorY_(this.floorLevel);
     if (!Number.isFinite(this.localPos.x) || !Number.isFinite(this.localPos.z)) {
       this.localPos.set(...DEFAULT_SPAWN_LOCAL);
       this.floorLevel = 0;
@@ -688,7 +759,9 @@ export class PlayerController {
     }
 
     // Fallback to guaranteed free walkway spot on current floor
-    if (this.floorLevel === 1) {
+    if (this.floorLevel === 2) {
+      this.localPos.set(-1.0 * BODY_SCALE_X, ROOF_Y, 0.6);
+    } else if (this.floorLevel === 1) {
       this.localPos.set(-0.45 * BODY_SCALE_X, UPPER_FLOOR_Y, 0.5);
     } else {
       this.localPos.set(...DEFAULT_SPAWN_LOCAL);
@@ -730,6 +803,7 @@ export class PlayerController {
       bedLie: { x: -0.86 * S, z: -1.28, eyeY: LOWER_FLOOR_Y + 0.74, yaw: Math.PI, pitch: 0.95, standX: 0.28, standZ: -0.55 },
       lounge: { x: 1.22 * S, z: -3.30, eyeY: UPPER_FLOOR_Y + 1.10, yaw: -2.25, pitch: -0.05, standX: 0.30 * S, standZ: -2.75, floor: 1 },
       lounge2: { x: 1.22 * S, z: -2.20, eyeY: UPPER_FLOOR_Y + 1.10, yaw: -0.90, pitch: -0.05, standX: 0.30 * S, standZ: -2.75, floor: 1 },
+      roofChair: { x: 0.05 * S, z: 3.56, eyeY: ROOF_Y + 0.95, yaw: Math.PI, pitch: -0.08, standX: -0.62 * S, standZ: 3.3, floor: 2 },
     };
     const p = poses[kind];
     if (!p) return false;
@@ -738,7 +812,7 @@ export class PlayerController {
     this.pitch = p.pitch;
     this.velY = 0;
     this.floorLevel = p.floor || 0;
-    this.localPos.set(p.x, p.floor ? UPPER_FLOOR_Y : LOWER_FLOOR_Y, p.z);
+    this.localPos.set(p.x, floorY_(p.floor || 0), p.z);
     if (this.interior.setRestBlanket) this.interior.setRestBlanket(kind === 'bedSit' || kind === 'bedLie');
     return true;
   }
@@ -748,7 +822,7 @@ export class PlayerController {
     const r = this.rest;
     this.rest = null;
     this.floorLevel = r.floor || 0;
-    this.localPos.set(r.standX, r.floor ? UPPER_FLOOR_Y : LOWER_FLOOR_Y, r.standZ);
+    this.localPos.set(r.standX, floorY_(r.floor || 0), r.standZ);
     this.pitch = 0;
     if (this.interior.setRestBlanket) this.interior.setRestBlanket(false);
     this.ensureUnstuck();
@@ -766,6 +840,11 @@ export class PlayerController {
       if (rearDoorWorld.distanceTo(this.worldPos) < 3.6) {
         return { type: 'board_tank', prompt: 'E: Board IRONHEARTH Tank' };
       }
+      const sideLadderWorld = this._tmpVec1.set(1.97 * BODY_SCALE_X, 1.2, 3.78);
+      this.tank.group.localToWorld(sideLadderWorld);
+      if (sideLadderWorld.distanceTo(this.worldPos) < 2.6) {
+        return { type: 'roof_side_up', prompt: 'E: Climb the side ladder to the roof' };
+      }
       // Check nearby POI loot or trader
       const poiInt = poiManager.getNearbyInteractable(this.worldPos);
       if (poiInt) return poiInt;
@@ -777,6 +856,7 @@ export class PlayerController {
         seat: 'Sitting on the driver\'s sofa  |  E or W A S D: Stand up',
         lounge: 'Relaxing at the window seat  |  E or W A S D: Stand up',
         lounge2: 'Relaxing at the window seat  |  E or W A S D: Stand up',
+        roofChair: 'Relaxing in the deck chair on the roof  |  E or W A S D: Stand up',
         bedSit: 'Sitting up in bed under the blanket  |  E: Lie down  |  Z: Sleep 4h  |  W A S D: Get up',
         bedLie: 'Lying in bed under the blanket  |  E: Sit up  |  Z: Sleep 4h  |  W A S D: Get up',
       };
@@ -793,7 +873,7 @@ export class PlayerController {
 
     for (const item of this.interior.interactables) {
       // Match storey
-      const itemFloor = item.pos.y > 3.05 ? 1 : 0;
+      const itemFloor = item.pos.y > ROOF_Y - 0.2 ? 2 : item.pos.y > 3.05 ? 1 : 0;
       if (itemFloor !== this.floorLevel) continue;
 
       const dist = eyeLocal.distanceTo(item.pos);

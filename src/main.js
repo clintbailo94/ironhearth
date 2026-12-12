@@ -7,7 +7,7 @@ import { WorldSystem } from './world/world.js';
 import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js';
 import { POIManager } from './world/poi.js';
 import { HouseTank } from './tank/tank.js';
-import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y } from './tank/interior.js';
+import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js';
 import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js';
 import { BODY_SCALE_X } from './tank/dims.js';
 import { DogCompanion } from './dog/dog.js';
@@ -15,10 +15,12 @@ import { createInitialGameState, SurvivalSystem } from './systems/needs.js';
 import { EventSystem } from './systems/events.js';
 import { ZombieSystem } from './zombies/zombies.js';
 import { GameHUD } from './ui/hud.js';
-import { hasSavedGame, saveGame, loadSavedGame } from './save/save.js';
+import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js';
+import { CloudSave } from './save/cloud.js';
 import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js';
 import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js';
 import { Ocean } from './world/ocean.js';
+import { WorldPanel } from './ui/worldpanel.js';
 
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -395,9 +397,20 @@ function handleInteract() {
     return;
   }
   if (it.type === 'lounge') {
-    player.startRest((it.data && it.data.pose) || 'lounge');
+    const pose = (it.data && it.data.pose) || 'lounge';
+    player.startRest(pose);
     sound.playUI();
-    addLog('Settled into the upper-deck window seat. Press E or W A S D to stand up.', 'info');
+    addLog(pose === 'roofChair' ? 'Settled into the deck chair on the roof. Press E or W A S D to stand up.' : 'Settled into the upper-deck window seat. Press E or W A S D to stand up.', 'info');
+    return;
+  }
+  if (it.type === 'roof_side_up') {
+    player.climbToRoofFromOutside();
+    addLog('Climbed the side ladder up to the roof deck.', 'info');
+    return;
+  }
+  if (it.type === 'roof_side_down') {
+    if (player.climbDownSideLadder(world.activeTheme)) addLog('Climbed down the side ladder.', 'info');
+    else addLog(tank.floating ? 'Not at sea! Wait until you are back on land.' : 'Stop the tank before climbing down.', 'warn');
     return;
   }
   if (it.type === 'seat') {
@@ -636,11 +649,14 @@ const hud = new GameHUD({
   },
   onSaveNow: () => {
     saveGame(state, tank, interior, player, weather, saveExtras());
-    addLog('Game saved to localStorage.', 'info');
+    if (cloud.connected) {
+      cloud.push().then((ok) => addLog(ok ? 'Game saved on this device and to Google.' : 'Saved on this device. Google save failed, will retry.', 'info'));
+    } else addLog('Game saved on this device.', 'info');
     sound.playUI();
   },
   onQuitToSetup: () => {
     saveGame(state, tank, interior, player, weather, saveExtras());
+    cloud.push();
     phase = 'setup';
     statusOpen = false;
     player.exitPointerLock();
@@ -752,12 +768,112 @@ mapUI = new EarthMapUI({
 hud.showSetup(hasSavedGame());
 hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shadowsEnabled, pipeline.renderScale);
 
+// ---- r12: Google sign-in + cloud save ----
+let cloudPushAccum = 0;
+const cloud = new CloudSave({
+  getLocalRaw: () => getRawSave(),
+  setLocalRaw: (raw) => setRawSave(raw),
+  preferLocal: () => phase === 'playing' || phase === 'paused',
+  onCloudLoaded: () => {
+    if (phase === 'setup') document.getElementById('btn-continue-save').classList.toggle('hidden', !hasSavedGame());
+  },
+  onMessage: (t) => {
+    if (phase === 'playing' || phase === 'paused') addLog(t, 'info');
+  },
+});
+
+// ---- r12: World panel (MORE → Weather · Time · Place) ----
+function relocateTo(cityId) {
+  if (state.config.terrain !== 'world' || !earth.ready) return 'Moving to a city needs the Real Earth Journey.';
+  if (player.mode !== 'inside') return 'Get back inside IRONHEARTH first.';
+  journey.start(cityId, tank.s);
+  tank.sOffset = journey.offset;
+  const theme = journey.themeAtS(tank.s);
+  world.activeTheme = theme;
+  state.activeTerrain = theme;
+  world.clearChunks();
+  poiManager.reset(tank.s);
+  zombies.reset();
+  lastAfloat = null;
+  earthTempTimer = 0;
+  weather.syncSnowForTheme(theme);
+  if (weather.mode === 'dynamic') weather.setWeather(pickDynamicWeatherForTerrain(theme));
+  const c = earth.cities[cityId];
+  addLog(`IRONHEARTH is now in ${c.name}, ${c.country}. Press M to pick a destination.`, 'info');
+  saveGame(state, tank, interior, player, weather, saveExtras());
+  return true;
+}
+const worldPanel = new WorldPanel({
+  getInfo: () => {
+    const h = mapUI && state.config.terrain === 'world' ? mapUI.describeHere() : null;
+    return {
+      worldMode: state.config.terrain === 'world',
+      weatherMode: weather.mode,
+      weather: weather.current,
+      dayFraction: state.dayFraction,
+      terrain: state.config.terrain,
+      where: h ? h.where : '',
+    };
+  },
+  setWeather: (type) => {
+    weather.mode = type;
+    state.config.weather = type;
+    if (weather._nextExtremeDelay) {
+      weather.extremeScheduleTimer = weather._nextExtremeDelay();
+      weather.warningSent = false;
+      weather.pendingExtreme = null;
+    }
+    weather.setWeather(type === 'dynamic' ? pickDynamicWeatherForTerrain(world.activeTheme) : type, type === 'dynamic' ? null : 'peak');
+    if (type === 'hurricane') weather.setExtremePhase?.('peak', weather.configuredHurricaneCat);
+    addLog(`Weather changed: ${type === 'dynamic' ? 'dynamic (follows the land)' : type.replace(/_/g, ' ')}.`, 'info');
+  },
+  setTime: (frac) => {
+    state.dayFraction = Math.max(0, Math.min(0.999, frac));
+  },
+  searchCities: (q) => (earth.ready ? earth.searchCities(q, 8) : []),
+  relocate: (id) => relocateTo(id),
+  setTerrain: (t) => {
+    if (player.mode !== 'inside') return 'Get back inside IRONHEARTH first.';
+    state.config.terrain = t;
+    route.themeAt = null;
+    const theme = t === 'mixed' ? world.getThemeAtS(tank.s) : t;
+    state.activeTerrain = theme;
+    world.config.terrain = t;
+    world.activeTheme = theme;
+    world.clearChunks();
+    poiManager.reset(tank.s);
+    weather.syncSnowForTheme(theme);
+    if (weather.mode === 'dynamic') weather.setWeather(pickDynamicWeatherForTerrain(theme));
+    return null;
+  },
+  onOpen: () => player.exitPointerLock(),
+});
+function toggleWorldPanel() {
+  if (phase !== 'playing') return;
+  sound.playUI();
+  worldPanel.toggle();
+}
+document.getElementById('btn-world')?.addEventListener('click', toggleWorldPanel);
+document.getElementById('touch-world')?.addEventListener('click', () => {
+  document.getElementById('touch-tray')?.classList.add('hidden');
+  document.body.classList.remove('tray-open');
+  toggleWorldPanel();
+});
+
 // Global keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
 
   if (e.code === 'Escape' && mapOpen) {
     mapUI.closeMap();
+    return;
+  }
+  if (worldPanel.open && (e.code === 'Escape' || e.code === 'KeyO')) {
+    worldPanel.hide();
+    return;
+  }
+  if (e.code === 'KeyO' && phase === 'playing' && !helpOpen && !statusOpen && !mapOpen) {
+    toggleWorldPanel();
     return;
   }
   if (e.code === 'KeyM' && !e.shiftKey && phase === 'playing' && !helpOpen && !statusOpen) {
@@ -945,12 +1061,14 @@ window.addEventListener('resize', () => {
 window.addEventListener('pagehide', () => {
   if (phase === 'playing' || phase === 'paused') {
     saveGame(state, tank, interior, player, weather, saveExtras());
+    cloud.push(true);
   }
 });
 // Phones rarely fire pagehide: save whenever the tab is hidden so the trip carries on correctly
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && (phase === 'playing' || phase === 'paused')) {
     saveGame(state, tank, interior, player, weather, saveExtras());
+    cloud.push(true);
   }
 });
 
@@ -998,7 +1116,7 @@ window.__IRONHEARTH__ = {
     player.pistolMesh.visible = false;
     tank.group.add(player.rig);
     player.floorLevel = floorLevel;
-    player.localPos.set(x, y === null ? (floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y) : y, z);
+    player.localPos.set(x, y === null ? (floorLevel === 2 ? ROOF_Y : floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y) : y, z);
     player.yaw = yaw;
     player.pitch = pitch;
   },
@@ -1015,6 +1133,9 @@ window.__IRONHEARTH__ = {
     dog.placeForShot(x, y === null ? LOWER_FLOOR_Y : y, z, yaw, behavior);
   },
   clearZombies: () => zombies.reset(),
+  _worldPanel: () => worldPanel,
+  _cloud: () => cloud,
+  relocateTo: (name) => { const c = earth.findCity(name); return c ? relocateTo(c.id) : 'no city'; },
   setDayTime: (dayFraction, weatherType = null) => {
     state.dayFraction = dayFraction;
     if (weatherType) weather.setWeather(weatherType);
@@ -1231,7 +1352,7 @@ function animate(now) {
   }
 
   // Sync interior/exterior culling whenever player moves inside/outside
-  const isInsideNow = player.mode === 'inside' && !player.chaseView;
+  const isInsideNow = player.mode === 'inside' && player.floorLevel !== 2 && !player.chaseView;
   if (lastInsideFlag !== isInsideNow) {
     lastInsideFlag = isInsideNow;
     world.setInsideMode(isInsideNow);
@@ -1407,6 +1528,12 @@ function animate(now) {
     if (autoSaveAccum >= 30) {
       autoSaveAccum = 0;
       saveGame(state, tank, interior, player, weather, saveExtras());
+      // Google copy every ~2 minutes
+      cloudPushAccum += 30;
+      if (cloudPushAccum >= 120) {
+        cloudPushAccum = 0;
+        cloud.push();
+      }
     }
 
     if (!state.alive) {
@@ -1425,7 +1552,7 @@ function animate(now) {
   pipeline.update(
     rawDt,
     world.activeTheme,
-    player.mode === 'inside' && !player.chaseView,
+    player.mode === 'inside' && player.floorLevel !== 2 && !player.chaseView,
     state.dayFraction,
     weather.lightningFlash || 0,
     tank.muzzleLight ? tank.muzzleLight.intensity : 0,

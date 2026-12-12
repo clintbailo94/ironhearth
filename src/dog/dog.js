@@ -201,7 +201,7 @@ export class DogCompanion {
     this.behavior = 'follow';
     this.behaviorTimer = 14;
     this.sound.playDogBark(0, 1.0);
-    if (!this.isOutside && player.mode === 'inside') {
+    if (!this.isOutside && player.mode === 'inside' && player.floorLevel !== 2) {
       this.targetLocal.set(player.localPos.x, player.floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y, player.localPos.z + 0.5);
     }
   }
@@ -357,7 +357,7 @@ export class DogCompanion {
         }
       }
 
-      if (this.behavior === 'follow' && player.mode === 'inside') {
+      if (this.behavior === 'follow' && player.mode === 'inside' && player.floorLevel !== 2) {
         const fy = player.floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y;
         this.targetLocal.set(
           THREE.MathUtils.clamp(player.localPos.x + 0.45, -1.1, 1.1),
