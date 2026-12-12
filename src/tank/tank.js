@@ -1499,8 +1499,27 @@ export class HouseTank {
     this._floatBlend += ((this.floating ? 1 : 0) - this._floatBlend) * Math.min(1, dt * 0.8);
     if (this._floatBlend > 0.001) {
       const fb = this._floatBlend;
-      pos.y += (Math.sin(t * 0.9) * 0.09 + Math.sin(t * 1.7 + 1.1) * 0.04) * fb;
-      this._tmpSwayEuler.set(Math.sin(t * 0.7 + 0.4) * 0.018 * fb, 0, Math.sin(t * 0.55) * 0.03 * fb);
+      const oc = this.ocean;
+      if (oc && oc.visible > 0.01) {
+        // r11: ride the drawn storm swell (sampled under the hull's ends and sides)
+        const S = this._oceanS || (this._oceanS = [{}, {}, {}, {}, {}]);
+        const c0 = oc.sample(pos.x, pos.z, S[0]).y;
+        const fy = oc.sample(pos.x + forward.x * 7, pos.z + forward.z * 7, S[1]).y;
+        const by = oc.sample(pos.x - forward.x * 7, pos.z - forward.z * 7, S[2]).y;
+        const ry = oc.sample(pos.x + right.x * 3.2, pos.z + right.z * 3.2, S[3]).y;
+        const ly = oc.sample(pos.x - right.x * 3.2, pos.z - right.z * 3.2, S[4]).y;
+        const surfY = (c0 * 2 + fy + by + ry + ly) / 6 - 1.55;
+        const tgtPitch = Math.atan2(fy - by, 14);
+        const tgtRoll = Math.atan2(ry - ly, 6.4);
+        this._seaPitch = (this._seaPitch || 0) + (tgtPitch - (this._seaPitch || 0)) * Math.min(1, dt * 3);
+        this._seaRoll = (this._seaRoll || 0) + (tgtRoll - (this._seaRoll || 0)) * Math.min(1, dt * 3);
+        this._seaY = this._seaY === undefined ? surfY : this._seaY + (surfY - this._seaY) * Math.min(1, dt * 4);
+        pos.y += (this._seaY - pos.y) * fb;
+        this._tmpSwayEuler.set(this._seaPitch * fb, 0, this._seaRoll * fb);
+      } else {
+        pos.y += (Math.sin(t * 0.9) * 0.09 + Math.sin(t * 1.7 + 1.1) * 0.04) * fb;
+        this._tmpSwayEuler.set(Math.sin(t * 0.7 + 0.4) * 0.018 * fb, 0, Math.sin(t * 0.55) * 0.03 * fb);
+      }
       this._tmpSwayQuat.setFromEuler(this._tmpSwayEuler);
       this._tmpQuat.multiply(this._tmpSwayQuat);
     }
@@ -1530,7 +1549,7 @@ export class HouseTank {
     }
 
     // Stamp track marks in the snow behind the tank
-    if (Math.abs(this.s - this.lastTrackMarkS) >= 0.72) {
+    if (Math.abs(this.s - this.lastTrackMarkS) >= 0.72 && !this.floating) {
       this.lastTrackMarkS = this.s;
       this._stampTrackMarks(theme);
     }
@@ -1553,7 +1572,7 @@ export class HouseTank {
       hl.intensity = hlIntensity;
     }
     if (this.headlightBeams) {
-      const beamOp = sunElev < 0.08 ? 0.05 : lowVis ? 0.035 : 0.0;
+      const beamOp = (sunElev < 0.08 ? 0.05 : lowVis ? 0.035 : 0.0) * (1 - this._floatBlend);
       for (const bm of this.headlightBeams) {
         bm.material.opacity = beamOp;
       }

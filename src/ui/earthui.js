@@ -105,7 +105,7 @@ export class EarthMapUI {
           </div>
           <div class="map-legend" id="map-legend"></div>
           <div class="map-help">Wheel / pinch = zoom · drag = move · tap a city to select it</div>
-          <div class="map-credit">Map data: Natural Earth (public domain). Climate zones: Beck, H.E. et al. (2018) Köppen-Geiger maps at 1-km resolution, <i>Scientific Data</i>, CC BY 4.0.</div>
+          <div class="map-credit">Map data: Natural Earth (public domain). Climate zones: Beck, H.E. et al. (2018) Köppen-Geiger maps at 1-km resolution, <i>Scientific Data</i>, CC BY 4.0. Sea skies: Poly Haven (CC0). Water normals: three.js (MIT).</div>
         </aside>
       </div>`;
     document.body.appendChild(ov);

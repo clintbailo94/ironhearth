@@ -324,7 +324,7 @@ export class PlayerController {
   }
 
   exitToOutside(theme) {
-    if (!this.tank.isStopped()) return false;
+    if (!this.tank.isStopped() || this.tank.floating) return false; // r11: no stepping out at sea
     this.mode = 'outside';
     // Place player just behind the rear boarding steps in world space
     const spawnLocal = new THREE.Vector3(0, 0, 7.1);

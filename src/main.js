@@ -18,6 +18,7 @@ import { GameHUD } from './ui/hud.js';
 import { hasSavedGame, saveGame, loadSavedGame } from './save/save.js';
 import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js';
 import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js';
+import { Ocean } from './world/ocean.js';
 
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -28,7 +29,10 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 340);
 const pipeline = new GraphicsPipeline(renderer, scene, camera);
 
-const isSmallScreen = window.innerWidth <= 820 || /Mobi|Android|iPhone/i.test(navigator.userAgent || '');
+const _ua = navigator.userAgent || '';
+const isTouchTablet = (/iPad|Tablet|Android/i.test(_ua)) || (/Macintosh/.test(_ua) && (navigator.maxTouchPoints || 0) > 1)
+  || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(pointer: fine)').matches);
+const isSmallScreen = window.innerWidth <= 820 || /Mobi|Android|iPhone/i.test(_ua) || isTouchTablet;
 const initialQuality = isSmallScreen ? 'low' : 'medium';
 const textures = createTextureLibrary(initialQuality);
 const sound = new SoundEngine();
@@ -93,6 +97,58 @@ function applyOfflineUpkeep(seconds) {
 let weather = new WeatherSystem(scene, textures, state.config);
 let poiManager = new POIManager(scene, route);
 let tank = new HouseTank(scene, route, textures);
+// r11: shared storm ocean for Earth journeys (tank floats on its swell)
+const ocean = new Ocean(scene, world.skyGroup, initialQuality);
+tank.ocean = ocean;
+const _ocLampA = new THREE.Vector3();
+const _ocLampB = new THREE.Vector3();
+const _ocFwd = new THREE.Vector3();
+const _ocSun = new THREE.Vector3();
+const OCEAN_STORM = { hurricane: 1.3, tornado: 1.2, tornado_outbreak: 1.2, derecho: 1.2, thunderstorm: 1.05, monsoon_flood: 1.05, blizzard: 1.0, ice_storm: 0.95, rain: 0.85, acid_rain: 0.85, snow: 0.8, fog: 0.7 };
+function updateOcean(dt) {
+  const worldMode = state.config.terrain === 'world' && earth.ready;
+  ocean.setVisible(worldMode && world.earthSeaNear(tank.s - 220, tank.s + 260));
+  const tp = tank.group.position;
+  const sunElev = Math.sin((state.dayFraction - 0.25) * Math.PI * 2);
+  const day = THREE.MathUtils.clamp((sunElev + 0.18) / 0.55, 0, 1);
+  _ocFwd.set(0, 0, -1).applyQuaternion(tank.group.quaternion);
+  tank.group.updateMatrixWorld();
+  _ocLampA.set(0, 6.2, -7.8);
+  tank.group.localToWorld(_ocLampA);
+  _ocLampB.set(0, 4.8, 8.2);
+  tank.group.localToWorld(_ocLampB);
+  _ocSun.copy(day > 0.3 ? world.sunMesh.position : world.moonMesh.position).normalize();
+  if (_ocSun.y < 0.05) _ocSun.y = 0.05;
+  const storm = OCEAN_STORM[weather.current] || 0.6;
+  ocean.update(dt, {
+    storm: storm + (weather.gustStrength || 0) * 0.15,
+    gain: 0.62 / Math.max(0.3, renderer.toneMappingExposure),
+    night: 1 - day,
+    skyBright: (storm < 0.7 ? 1.25 : 1.0) * (0.75 + day * 0.25),
+    sunDir: _ocSun,
+    sunStrength: storm < 0.7 ? 0.9 : 0.35,
+    flash: weather.lightningFlash || 0,
+    fogColor: world.fog.color,
+    fogDensity: world.fog.density,
+    tankPos: tp,
+    tankFwd: _ocFwd,
+    tankSpeed: tank.speed,
+    camPos: tp,
+    lampA: _ocLampA,
+    lampB: _ocLampB,
+    lamp: 0.35 + (1 - day) * 1.4,
+  });
+  // over open water the storm sky replaces the procedural sky's sun disc and cloud decks
+  if (ocean.visible > 0.5) {
+    world.sunMesh.visible = false;
+    if (world.sunGlare) world.sunGlare.visible = false;
+    if (world.cloudLayers) for (const cl of world.cloudLayers) cl.mesh.visible = false;
+    world._oceanHidClouds = true;
+  } else if (world._oceanHidClouds) {
+    world._oceanHidClouds = false;
+    if (world.cloudLayers) for (const cl of world.cloudLayers) cl.mesh.visible = world.quality !== 'low';
+  }
+}
 let interior = new TankInterior(tank.group, textures);
 let player = new PlayerController(camera, canvas, tank, interior, scene, route, sound);
 let dog = new DogCompanion(tank.group, scene, route, sound, textures);
@@ -858,7 +914,8 @@ function renderChaseView() {
     Math.cos(player.chaseYaw) * cp * player.chaseDist
   );
   tank.group.localToWorld(_chaseCamLocal);
-  const gy = route.getHeight(_chaseCamLocal.x, _chaseCamLocal.z, world.activeTheme);
+  let gy = route.getHeight(_chaseCamLocal.x, _chaseCamLocal.z, world.activeTheme);
+  if (ocean.visible > 0.05) gy = Math.max(gy, ocean.sample(_chaseCamLocal.x, _chaseCamLocal.z).y + 1.2);
   if (_chaseCamLocal.y < gy + 0.8) _chaseCamLocal.y = gy + 0.8;
   camera.position.copy(_chaseCamLocal);
   _chaseLook.set(0, 2.6, 0.4);
@@ -900,6 +957,8 @@ document.addEventListener('visibilitychange', () => {
 // Expose inspection / QA helper for automated browser verification
 window.__IRONHEARTH__ = {
   _debugRefs: () => ({ scene, camera, THREE }),
+  _ocean: () => ocean,
+  _interior: () => interior,
   _player: () => player,
   _pipeline: () => pipeline,
   _zombies: () => zombies,
@@ -1215,6 +1274,7 @@ function animate(now) {
     }
     tank.update(simDt, world.activeTheme, weather, state.dayFraction);
     world.update(simDt, tank.group.position, tank.s, state.dayFraction, weather, false);
+    updateOcean(simDt);
     state.activeTerrain = world.activeTheme;
     const t1 = performance.now();
     tank.group.updateMatrixWorld();
@@ -1328,8 +1388,6 @@ function animate(now) {
 
     if (mapUI) mapUI.update(rawDt);
 
-    if (mapUI) mapUI.update(rawDt);
-
     // Update HUD at ~8 Hz (within 5-10 Hz budget) to keep DOM super light
     hudAccum += rawDt;
     if (hudAccum >= 0.125) {
@@ -1373,6 +1431,8 @@ function animate(now) {
     tank.muzzleLight ? tank.muzzleLight.intensity : 0,
     weather
   );
+  // Phones: the cabin interior (~160 meshes) is not worth drawing from the outside view
+  interior.group.visible = !(player.chaseView && pipeline.quality === 'low');
   if (player.chaseView) renderChaseView();
   else pipeline.render();
   _perfTimings.renderMs = Number((performance.now() - tr0).toFixed(2));

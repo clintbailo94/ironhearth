@@ -76,7 +76,7 @@ export class Route {
 
     // Open sea (Earth journeys): flat sea floor just under the water plane (y 0.42) so the tank floats
     if (theme === 'ocean') {
-      return 0.1 + fbm2D(x * 0.02, z * 0.02, 2, this.seed + 333) * 0.05;
+      return -3.2 + fbm2D(x * 0.02, z * 0.02, 2, this.seed + 333) * 0.3; // r11: deep under the storm swell
     }
     // Flooded coastline & toxic swamp stay near water level y=0 along the route
     if (theme === 'flooded') {

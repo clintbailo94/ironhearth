@@ -589,6 +589,13 @@ export class WorldSystem {
     this.meteorShowerTimer = 0;
   }
 
+  // r11: is there sea within [s0, s1] (Earth mode)? Drives the shared ocean's visibility
+  earthSeaNear(s0, s1, step = 40) {
+    if (this.config.terrain !== 'world' || !this.journey) return false;
+    for (let s = s0; s <= s1; s += step) if (this._earthSeaAt(s)) return true;
+    return false;
+  }
+
   _earthSeaAt(s) {
     return this.config.terrain === 'world' && this.journey && this.journey.isSeaAtS ? this.journey.isSeaAtS(Math.max(0, s)) : false;
   }
@@ -1040,9 +1047,13 @@ export class WorldSystem {
       });
       const waterMesh = new THREE.Mesh(waterGeo, waterMat);
       waterMesh.position.set(cxCenter, 0.42, -sCenter);
-      group.add(waterMesh);
+      // r11: Earth journeys draw the sea with the shared storm ocean instead
+      const earthSea = this.config.terrain === 'world';
+      if (!earthSea) {
+        group.add(waterMesh);
+        chunkWaters.push({ mesh: waterMesh, baseY: 0.42, amp: 0.09 });
+      }
       disposables.push(waterGeo, waterMat);
-      chunkWaters.push({ mesh: waterMesh, baseY: 0.42, amp: 0.09 });
 
       // Half-sunk rusted ship hulls tilted in the shallow sea
       const shipMat = new THREE.MeshStandardMaterial({ color: 0x7c3a24, roughness: 0.85, metalness: 0.4 });
@@ -1079,7 +1090,11 @@ export class WorldSystem {
       instShips.instanceMatrix.needsUpdate = true;
       instPilings.instanceMatrix.needsUpdate = true;
       instDecks.instanceMatrix.needsUpdate = true;
-      if (openSea) {
+      if (earthSea) {
+        instPilings.dispose();
+        instDecks.dispose();
+        instShips.dispose();
+      } else if (openSea) {
         instShips.count = 2;
         group.add(instShips);
         instPilings.dispose();
@@ -1359,7 +1374,7 @@ export class WorldSystem {
     }
 
     // Earth journeys: a land chunk that reaches the shore still needs its sea
-    if (theme !== 'flooded' && (this._earthSeaAt(sStart) || this._earthSeaAt(sStart + this.chunkLength))) {
+    if (false && theme !== 'flooded' && (this._earthSeaAt(sStart) || this._earthSeaAt(sStart + this.chunkLength))) {
       const seaGeo = new THREE.PlaneGeometry(this.chunkWidth, this.chunkLength, 18, 12);
       seaGeo.rotateX(-Math.PI / 2);
       const seaMat = new THREE.MeshStandardMaterial({ color: 0x15506a, roughness: 0.18, metalness: 0.35, transparent: true, opacity: 0.9 });

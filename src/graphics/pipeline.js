@@ -133,8 +133,8 @@ export const QUALITY_PRESETS = {
     shadows: false,
     shadowSize: 512,
     shadowEvery2ndFrame: true,
-    maxPixelRatio: 1.5,
-    renderScale: 0.85,
+    maxPixelRatio: 1.0,
+    renderScale: 1.0,
     envIntensity: 0.45,
     anisotropy: 1,
   },
@@ -318,13 +318,16 @@ export class GraphicsPipeline {
 
   updateAdaptiveResolution(dt, currentFps, onScaleChanged = null) {
     if (!this.adaptiveResEnabled) return;
-    if (currentFps < 50) {
+    // Phones: go lower, and change rarely - every resize reallocates buffers and causes a hitch.
+    const minScale = this.quality === 'low' ? 0.5 : 0.6;
+    if (currentFps < 45) {
       this._lowFpsTimer += dt;
       this._highFpsTimer = 0;
-      if (this._lowFpsTimer >= 2.0) {
+      if (this._lowFpsTimer >= 2.5) {
         this._lowFpsTimer = 0;
-        if (this.renderScale > 0.601) {
-          this.renderScale = Math.max(0.6, Math.round((this.renderScale - 0.1) * 100) / 100);
+        if (this.renderScale > minScale + 0.001) {
+          this._downSteps = (this._downSteps || 0) + 1;
+          this.renderScale = Math.max(minScale, Math.round((this.renderScale - 0.1) * 100) / 100);
           this._applyRendererResolution();
           if (onScaleChanged) onScaleChanged(this.renderScale);
         }
@@ -332,7 +335,8 @@ export class GraphicsPipeline {
     } else if (currentFps >= 57) {
       this._highFpsTimer += dt;
       this._lowFpsTimer = 0;
-      if (this._highFpsTimer >= 3.0) {
+      // after bouncing down a few times, stop trying to climb back (avoids resize ping-pong)
+      if ((this._downSteps || 0) < 3 && this._highFpsTimer >= 8.0) {
         this._highFpsTimer = 0;
         if (this.renderScale < this.targetRenderScale - 0.01) {
           this.renderScale = Math.min(this.targetRenderScale, Math.round((this.renderScale + 0.1) * 100) / 100);
