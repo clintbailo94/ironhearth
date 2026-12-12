@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>IRONHEARTH 3D — Post-Apocalyptic House-Tank</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23c23b1e'/><text x='16' y='23' font-size='18' text-anchor='middle' fill='%23fff' font-family='sans-serif' font-weight='bold'>I</text></svg>" />
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Subtle windscreen frost / wetness overlay -->
+  <div id="weather-overlay"></div>
+
+  <!-- Turret tactical reticle overlay -->
+  <div id="turret-overlay" class="hidden">
+    <div class="reticle-ring">
+      <div class="reticle-cross-h"></div>
+      <div class="reticle-cross-v"></div>
+      <div class="reticle-dot"></div>
+    </div>
+    <div class="turret-hud-bar glass">
+      <span>ROOF TURRET MK-IV</span>
+      <span id="turret-ammo">BELT 24 / 24  ·  RESERVE 48</span>
+      <span id="turret-zoom-badge">ZOOM 1× [RMB]</span>
+    </div>
+  </div>
+
+  <!-- Center crosshair dot -->
+  <div id="crosshair" class="hidden"></div>
+
+  <!-- Optional FPS Counter (toggle with P key) -->
+  <div id="fps-counter" class="glass hidden">60 FPS</div>
+
+  <!-- Optional Audio Mixer Debug Overlay (toggle with M key) -->
+  <div id="audio-debug-overlay" class="glass hidden"></div>
+
+  <!-- MAIN HUD (matches mockup.png dark glass + orange IRONHEARTH + coloured bars) -->
+  <div id="rotate-hint" class="glass">Turn your phone sideways for the best view</div>
+  <div id="hud" class="hidden">
+    <!-- Top bar -->
+    <header class="hud-top glass">
+      <div class="brand">IRONHEARTH</div>
+      <div class="telemetry" id="hud-telemetry">Day 1 · 10:05 · 0.0 mi · Blizzard · -52°C · Reactor ∞</div>
+      <div class="top-actions">
+        <button id="btn-speed" class="pill-btn" title="Cycle game speed (1x / 2x / 4x)">1×</button>
+        <button id="btn-stats" class="pill-btn touch-only" title="Survivor stats">♥</button>
+        <button id="btn-pause" class="pill-btn" title="Pause Menu (Esc)">❚❚</button>
+      </div>
+    </header>
+
+    <!-- Left slim need bars -->
+    <aside class="hud-needs glass" id="hud-needs">
+      <div class="needs-section-title" id="hud-survivor-title">SURVIVOR</div>
+      <div class="need-list" id="hud-player-bars"></div>
+      <div class="needs-section-title dog-title" id="hud-dog-title">DOG · RUSTY</div>
+      <div class="need-list" id="hud-dog-bars"></div>
+      <div class="room-badge" id="hud-room-badge">Driving Room</div>
+    </aside>
+
+    <!-- Bottom-left event log -->
+    <div class="hud-log glass" id="hud-log"></div>
+
+    <!-- Bottom-centre interaction prompt + START/STOP pill -->
+    <div class="hud-center-bottom">
+      <div class="interact-prompt glass hidden" id="interact-prompt">E: Pull Lever (STOP)</div>
+      <button class="drive-pill glass moving" id="drive-pill" title="Toggle Start / Stop (F)">
+        <span class="drive-dot"></span>
+        <span class="drive-text">
+          <span class="drive-sub">START / STOP [F]</span>
+          <span class="drive-speed" id="drive-speed">10.0 mph</span>
+        </span>
+        <span class="drive-arrows" id="drive-arrows">▶ ▶ ▶</span>
+      </button>
+    </div>
+
+    <!-- Bottom-right compact inventory strip -->
+    <div class="hud-inv glass" id="hud-inv">
+      <div class="inv-cell"><span>FOOD</span><strong id="inv-food">12</strong></div>
+      <div class="inv-cell"><span>WATER</span><strong id="inv-water">64 L</strong></div>
+      <div class="inv-cell"><span>AMMO</span><strong id="inv-ammo">48</strong></div>
+      <div class="inv-cell"><span>PARTS</span><strong id="inv-parts">8</strong></div>
+      <div class="inv-cell"><span>MEDS</span><strong id="inv-meds">3</strong></div>
+    </div>
+
+    <!-- Mobile Touch Controls (auto-shown on touch/narrow viewports) -->
+    <div id="touch-controls" class="hidden">
+      <div id="touch-joystick-base">
+        <div id="touch-joystick-knob"></div>
+      </div>
+      <div id="touch-look-pad"></div>
+      <div class="touch-buttons">
+        <button id="touch-fire" class="touch-btn round danger hidden">FIRE</button>
+        <button id="touch-interact" class="touch-btn round big accent">USE</button>
+        <button id="touch-jump" class="touch-btn round">JUMP</button>
+        <button class="touch-btn round" data-key="KeyV">VIEW</button>
+        <button class="touch-btn round" data-key="KeyM">MAP</button>
+        <button id="touch-more" class="touch-btn round">MORE</button>
+      </div>
+      <div id="touch-tray" class="glass hidden">
+        <button class="touch-btn" data-key="KeyB">Shutters</button>
+        <button class="touch-btn" data-key="KeyL">Searchlight</button>
+        <button class="touch-btn" data-key="KeyG">Smoke</button>
+        <button class="touch-btn" data-key="KeyK">Solar panels</button>
+        <button class="touch-btn" data-key="KeyN">Room light</button>
+        <button class="touch-btn" data-key="KeyQ">Call dog</button>
+        <button class="touch-btn" data-key="KeyJ">Dog bark</button>
+        <button class="touch-btn" data-key="KeyZ">Sleep</button>
+        <button class="touch-btn" data-key="Tab">Status</button>
+        <button class="touch-btn" id="touch-fullscreen">Full screen</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- NEW GAME SETUP SCREEN -->
+  <div id="setup-screen" class="modal-backdrop">
+    <div class="setup-card glass">
+      <div class="setup-header">
+        <div>
+          <div class="brand-lg">IRONHEARTH <span>3D</span></div>
+          <p class="subtitle">First-person post-apocalyptic polar snow-cruiser survival</p>
+        </div>
+        <button id="btn-continue-save" class="btn-secondary hidden">Continue Saved Journey</button>
+      </div>
+
+      <div class="setup-grid">
+        <label>
+          <span>Survivor Name</span>
+          <input id="opt-survivor" type="text" value="Survivor" maxlength="20" />
+        </label>
+        <label>
+          <span>Dog Name</span>
+          <input id="opt-dog" type="text" value="Rusty" maxlength="20" />
+        </label>
+        <label>
+          <span>Terrain</span>
+          <select id="opt-terrain">
+            <option value="world" selected>World Map Journey — terrain follows the map (Default)</option>
+            <option value="polar">Frozen Polar Ice</option>
+            <option value="ash">Ash Wasteland</option>
+            <option value="city">Ruined City</option>
+            <option value="desert">Desert Dunes</option>
+            <option value="forest">Irradiated Forest</option>
+            <option value="jungle">Overgrown Jungle Ruins</option>
+            <option value="flooded">Flooded Coastline</option>
+            <option value="volcanic">Volcanic Badlands</option>
+            <option value="canyon">Red Canyon / Mesa</option>
+            <option value="swamp">Toxic Swamp</option>
+            <option value="highway">Abandoned Highway</option>
+            <option value="grassland">Grassland / Farmland</option>
+            <option value="mixed">Mixed (Rotates All 12 Terrains)</option>
+          </select>
+        </label>
+        <label>
+          <span>Weather</span>
+          <select id="opt-weather">
+            <optgroup label="Standard">
+              <option value="blizzard" selected>Blizzard (Default)</option>
+              <option value="clear">Clear</option>
+              <option value="snow">Snow</option>
+              <option value="rain">Rain</option>
+              <option value="thunderstorm">Thunderstorm</option>
+              <option value="heatwave">Heatwave</option>
+              <option value="hail">Hailstorm</option>
+              <option value="sandstorm">Sandstorm</option>
+              <option value="acid_rain">Acid Rain</option>
+              <option value="radioactive">Radioactive Dust</option>
+              <option value="ashfall">Volcanic Ash Fall</option>
+              <option value="fog">Dense Fog</option>
+              <option value="dynamic">Dynamic (Matches Terrain)</option>
+            </optgroup>
+            <optgroup label="Extreme">
+              <option value="hurricane">Hurricane (Cat 1–5)</option>
+              <option value="derecho">Derecho Windstorm</option>
+              <option value="tornado_outbreak">Supercell + Tornado Outbreak</option>
+              <option value="ice_storm">Whiteout / Ice Superstorm</option>
+              <option value="firestorm">Firestorm</option>
+              <option value="haboob">Haboob Dust Wall</option>
+              <option value="monsoon_flood">Monsoon Flood</option>
+              <option value="eruption">Volcanic Eruption</option>
+            </optgroup>
+          </select>
+        </label>
+        <label>
+          <span>Extreme Events</span>
+          <select id="opt-extreme-events">
+            <option value="off">Off</option>
+            <option value="occasional" selected>Occasional</option>
+            <option value="frequent">Frequent</option>
+          </select>
+        </label>
+        <label>
+          <span>Hurricane Intensity: <strong id="opt-hurricane-cat-val">Random (Cat 1–5)</strong></span>
+          <input id="opt-hurricane-cat" type="range" min="0" max="5" step="1" value="0" />
+        </label>
+        <label>
+          <span>Zombies</span>
+          <select id="opt-zombies">
+            <option value="off">Off</option>
+            <option value="rare">Rare</option>
+            <option value="common" selected>Common</option>
+            <option value="horde">Horde</option>
+          </select>
+        </label>
+        <label>
+          <span>Temperature</span>
+          <select id="opt-temperature">
+            <option value="mild">Mild</option>
+            <option value="cold">Cold</option>
+            <option value="extreme" selected>Extreme (−60 °C)</option>
+          </select>
+        </label>
+        <label>
+          <span>Day Length</span>
+          <select id="opt-daylen">
+            <option value="10">10 min / day</option>
+            <option value="20" selected>20 min / day</option>
+            <option value="40">40 min / day</option>
+          </select>
+        </label>
+        <label>
+          <span>Difficulty</span>
+          <select id="opt-difficulty">
+            <option value="calm">Calm</option>
+            <option value="normal" selected>Normal</option>
+            <option value="harsh">Harsh</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="setup-footer">
+        <div class="setup-hint">Uranium Reactor ∞ · Fixed 2.5 mph auto-route · Only START / STOP control</div>
+        <button id="btn-start-game" class="btn-primary">LAUNCH IRONHEARTH</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FIRST-RUN CONTROLS HELP OVERLAY -->
+  <div id="help-overlay" class="modal-backdrop hidden">
+    <div class="modal-card glass">
+      <div class="brand-md">CONTROLS &amp; SURVIVAL GUIDE</div>
+      <div class="controls-grid desk-only">
+        <div><strong>Click screen</strong> — Lock mouse &amp; look around</div>
+        <div><strong>W A S D</strong> — Walk · <strong>Shift</strong> Run · <strong>Ctrl</strong> Crouch · <strong>Space</strong> Jump</div>
+        <div><strong>E</strong> — Interact (Lever, Kitchen Cook, Workbench Craft, Radio, Suit Rack, Medical, Greenhouse, Turret, Loot)</div>
+        <div><strong>F</strong> — Start / Stop tank (2.5 mph / STOPPED) · <strong>L</strong> — Roof Searchlight</div>
+        <div><strong>B</strong> — Blast Shutters (protect glass) · <strong>K</strong> — Fold Solar Panels · <strong>G</strong> — Smoke Grenade</div>
+        <div><strong>N</strong> — Room light on/off · <strong>Shift+N</strong> — All cabin lights · <strong>E</strong> on sofa / bed — Sit or lie down (<strong>Z</strong> Sleep in bed) · <strong>J</strong> — Dog barking on/off · <strong>V</strong> — Outside view of the tank (mouse orbits, wheel zooms) · <strong>M</strong> — World map: click a town, press Drive here, and IRONHEARTH drives there in real time</div>
+        <div><strong>Q</strong> — Call dog · <strong>Tab</strong> — Status · <strong>P</strong> — FPS · <strong>M</strong> — Audio Mix Debug · <strong>E</strong> — Interact / Scrape Ice</div>
+      </div>
+      <div class="touch-help touch-only">
+        <div><strong>Left thumb stick</strong> — walk (push to the edge outside to run)</div>
+        <div><strong>Drag anywhere on the right</strong> — look around</div>
+        <div><strong>USE</strong> — the action shown at the bottom (sit, cook, lever, hatch…) · <strong>START/STOP pill</strong> — drive or stop</div>
+        <div><strong>MAP</strong> — world map: tap a town, then <strong>Drive here</strong>; pinch to zoom, drag to move · <strong>VIEW</strong> — outside view of the tank</div>
+        <div><strong>♥</strong> (top bar) — survivor &amp; dog stats · <strong>MORE</strong> — shutters, searchlight, smoke, lights, dog, sleep, status</div>
+      </div>
+      <p class="help-tip">Tip: Stop the tank near a green radar marker and open the Rear Hatch to step outside and scavenge!</p>
+      <button id="btn-dismiss-help" class="btn-primary">BEGIN JOURNEY</button>
+    </div>
+  </div>
+
+  <!-- TAB FULL STATUS & INVENTORY MODAL -->
+  <div id="status-modal" class="modal-backdrop hidden">
+    <div class="modal-card glass wide">
+      <div class="modal-header">
+        <div class="brand-md">STATUS &amp; PROVISIONS <span class="muted">[TAB to close]</span></div>
+        <button id="btn-close-status" class="pill-btn">✕</button>
+      </div>
+      <div class="status-columns">
+        <div>
+          <h3>Survivor &amp; Dog Needs</h3>
+          <div id="status-needs-detail"></div>
+        </div>
+        <div>
+          <h3>Provisions &amp; Equipment</h3>
+          <div id="status-inv-detail"></div>
+          <div class="quick-actions">
+            <button id="qa-eat" class="btn-secondary">Eat Food Tin</button>
+            <button id="qa-med" class="btn-secondary">Use Medkit</button>
+            <button id="qa-dog" class="btn-secondary">Call Dog [Q]</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PAUSE MENU -->
+  <div id="pause-modal" class="modal-backdrop hidden">
+    <div class="modal-card glass">
+      <div class="brand-md">PAUSED</div>
+      <div class="settings-list">
+        <label>
+          <span>Mouse Sensitivity</span>
+          <input id="set-sens" type="range" min="0.5" max="2.5" step="0.1" value="1.0" />
+        </label>
+        <label>
+          <span>Field of View (FOV)</span>
+          <input id="set-fov" type="range" min="60" max="95" step="1" value="72" />
+        </label>
+        <label>
+          <span>Graphics Quality</span>
+          <select id="set-graphics">
+            <option value="low">Low (Phones / Fast)</option>
+            <option value="medium" selected>Medium (Balanced)</option>
+            <option value="high">High (SAO + 2K Shadows)</option>
+            <option value="ultra">Ultra (Max Detail)</option>
+          </select>
+        </label>
+        <label class="toggle-row">
+          <span>Post-Processing FX</span>
+          <input id="set-postfx" type="checkbox" checked />
+        </label>
+        <label class="toggle-row">
+          <span>Dynamic Shadows</span>
+          <input id="set-shadows" type="checkbox" checked />
+        </label>
+        <label>
+          <span>Render Scale <strong id="set-renderscale-val">100%</strong></span>
+          <input id="set-renderscale" type="range" min="0.6" max="1.0" step="0.05" value="1.0" />
+        </label>
+        <label class="toggle-row">
+          <span>Adaptive Resolution (Auto 60 FPS)</span>
+          <input id="set-adaptiveres" type="checkbox" checked />
+        </label>
+        <label>
+          <span>Master Volume</span>
+          <input id="set-volume" type="range" min="0" max="1" step="0.05" value="0.65" />
+        </label>
+        <label>
+          <span>Weather Volume</span>
+          <input id="set-vol-weather" type="range" min="0" max="1" step="0.05" value="0.85" />
+        </label>
+        <label>
+          <span>Vehicle Volume</span>
+          <input id="set-vol-vehicle" type="range" min="0" max="1" step="0.05" value="0.78" />
+        </label>
+        <label>
+          <span>Effects Volume</span>
+          <input id="set-vol-effects" type="range" min="0" max="1" step="0.05" value="0.85" />
+        </label>
+        <label>
+          <span>Muffle Intensity <strong id="set-muffle-val">100%</strong></span>
+          <input id="set-muffle" type="range" min="0" max="1.5" step="0.05" value="1.0" />
+        </label>
+        <label>
+          <span>Game Speed</span>
+          <select id="set-speed">
+            <option value="1" selected>1× Normal</option>
+            <option value="2">2× Fast</option>
+            <option value="4">4× Very Fast</option>
+          </select>
+        </label>
+      </div>
+      <div class="pause-actions">
+        <button id="btn-resume" class="btn-primary">Resume</button>
+        <button id="btn-save-now" class="btn-secondary">Save Now</button>
+        <button id="btn-quit-setup" class="btn-danger">Quit to Setup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GAME OVER MODAL -->
+  <div id="gameover-modal" class="modal-backdrop hidden">
+    <div class="modal-card glass">
+      <div class="brand-md danger-text">JOURNEY ENDED</div>
+      <p id="gameover-reason" class="subtitle"></p>
+      <div id="gameover-stats" class="controls-grid"></div>
+      <button id="btn-restart" class="btn-primary">START NEW JOURNEY</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
