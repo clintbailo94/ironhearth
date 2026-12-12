@@ -589,6 +589,10 @@ export class WorldSystem {
     this.meteorShowerTimer = 0;
   }
 
+  _earthSeaAt(s) {
+    return this.config.terrain === 'world' && this.journey && this.journey.isSeaAtS ? this.journey.isSeaAtS(Math.max(0, s)) : false;
+  }
+
   getThemeAtS(s) {
     if (this.config.terrain === 'world' && this.journey) {
       return this.journey.themeAtS(Math.max(0, s));
@@ -1023,14 +1027,16 @@ export class WorldSystem {
       disposables.push(mossStoneMat, fernMat, vineMat, trunkMat);
     } else if (theme === 'flooded') {
       // Shallow ocean water plane with wave ripples + half-sunk rusted ships + weathered wooden piers
+      // (Earth journeys: open sea = deeper colour, no piers; the tank floats)
+      const openSea = this._earthSeaAt(sCenter);
       const waterGeo = new THREE.PlaneGeometry(this.chunkWidth, this.chunkLength, 18, 12);
       waterGeo.rotateX(-Math.PI / 2);
       const waterMat = new THREE.MeshStandardMaterial({
-        color: 0x1b6e84,
+        color: openSea ? 0x15506a : 0x1b6e84,
         roughness: 0.18,
         metalness: 0.35,
         transparent: true,
-        opacity: 0.76,
+        opacity: openSea ? 0.93 : 0.76,
       });
       const waterMesh = new THREE.Mesh(waterGeo, waterMat);
       waterMesh.position.set(cxCenter, 0.42, -sCenter);
@@ -1073,7 +1079,14 @@ export class WorldSystem {
       instShips.instanceMatrix.needsUpdate = true;
       instPilings.instanceMatrix.needsUpdate = true;
       instDecks.instanceMatrix.needsUpdate = true;
-      group.add(instShips, instPilings, instDecks);
+      if (openSea) {
+        instShips.count = 2;
+        group.add(instShips);
+        instPilings.dispose();
+        instDecks.dispose();
+      } else {
+        group.add(instShips, instPilings, instDecks);
+      }
       disposables.push(shipMat, pierMat);
     } else if (theme === 'volcanic') {
       // Jagged black basalt spires + glowing lava crack strips + smoking vents
@@ -1343,6 +1356,18 @@ export class WorldSystem {
       instScareCross.instanceMatrix.needsUpdate = true;
       group.add(instGrass, instSilos, instMillTowers, instMillBlades, instScarePoles, instScareCross);
       disposables.push(grassMat, siloMat, woodMat, hatMat);
+    }
+
+    // Earth journeys: a land chunk that reaches the shore still needs its sea
+    if (theme !== 'flooded' && (this._earthSeaAt(sStart) || this._earthSeaAt(sStart + this.chunkLength))) {
+      const seaGeo = new THREE.PlaneGeometry(this.chunkWidth, this.chunkLength, 18, 12);
+      seaGeo.rotateX(-Math.PI / 2);
+      const seaMat = new THREE.MeshStandardMaterial({ color: 0x15506a, roughness: 0.18, metalness: 0.35, transparent: true, opacity: 0.9 });
+      const seaMesh = new THREE.Mesh(seaGeo, seaMat);
+      seaMesh.position.set(cxCenter, 0.42, -sCenter);
+      group.add(seaMesh);
+      disposables.push(seaGeo, seaMat);
+      chunkWaters.push({ mesh: seaMesh, baseY: 0.42, amp: 0.09 });
     }
 
     this.scene.add(group);

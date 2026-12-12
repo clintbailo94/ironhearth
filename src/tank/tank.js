@@ -33,6 +33,9 @@ function makePuffSprite(color, baseSize, opacity = 0) {
 }
 
 const CRUISE_SPEED_MPS = 1.1176; // 2.5 mph in m/s (owner 12 Dec: halved twice from 10 mph)
+// r10 gears (owner 12 Dec): 2.5 / 10 / 25 mph; afloat at sea the hull tops out at 8 mph
+export const GEAR_SPEEDS_MPS = [1.1176, 4.4704, 11.176];
+export const GEAR_MPH = [2.5, 10, 25];
 
 // Helper: bevelled rectangular armour plate via ExtrudeGeometry, centered at origin
 function makeBevelBox(w, h, d, bevel = 0.04) {
@@ -82,6 +85,11 @@ export class HouseTank {
     // Driving state
     this.s = 0; // distance along route in metres
     this.speed = CRUISE_SPEED_MPS;
+    this.gear = 0;
+    this.speedCap = Infinity; // e.g. 8 mph when afloat
+    this.floating = false; // open water: ride on the surface
+    this.sOffset = 0; // real journey distance before this session's s = 0
+    this._floatBlend = 0;
     this.targetMoving = true;
     this.brakeImpulse = 0;
     this.treadOffset = 0;
@@ -1373,7 +1381,7 @@ export class HouseTank {
   }
 
   getMiles() {
-    return this.s / 1609.344;
+    return (this.s + this.sOffset) / 1609.344;
   }
 
   isStopped() {
@@ -1431,8 +1439,9 @@ export class HouseTank {
     } else if (weather && weather.floodLevel > 0.7) {
       headwindFactor = 0.82; // deep floodwater drag
     }
-    const targetSpeed = this.targetMoving ? CRUISE_SPEED_MPS * headwindFactor : 0;
-    const accel = this.targetMoving ? 1.45 : 2.8;
+    const gearSpeed = GEAR_SPEEDS_MPS[this.gear] || CRUISE_SPEED_MPS;
+    const targetSpeed = this.targetMoving ? Math.min(gearSpeed * headwindFactor, this.speedCap) : 0;
+    const accel = this.targetMoving ? (this.speed > targetSpeed ? 1.2 : 1.45) : 2.8;
     if (this.speed < targetSpeed) {
       this.speed = Math.min(targetSpeed, this.speed + accel * dt);
     } else if (this.speed > targetSpeed) {
@@ -1454,7 +1463,7 @@ export class HouseTank {
     const up = this._tmpUp.crossVectors(right, forward).normalize();
 
     const t = performance.now() * 0.001;
-    const speedFrac = this.speed / CRUISE_SPEED_MPS;
+    const speedFrac = Math.min(1.8, this.speed / CRUISE_SPEED_MPS);
     const isCat45 =
       weather &&
       weather.current === 'hurricane' &&
@@ -1485,6 +1494,16 @@ export class HouseTank {
     this._tmpSwayEuler.set(brakePitch + bumpRock * 0.5 + gustRock * 0.25, 0, gustRock + gustLean + bumpRock);
     this._tmpSwayQuat.setFromEuler(this._tmpSwayEuler);
     this._tmpQuat.multiply(this._tmpSwayQuat);
+
+    // Afloat: bob and roll on the swell (blended in/out at the shore)
+    this._floatBlend += ((this.floating ? 1 : 0) - this._floatBlend) * Math.min(1, dt * 0.8);
+    if (this._floatBlend > 0.001) {
+      const fb = this._floatBlend;
+      pos.y += (Math.sin(t * 0.9) * 0.09 + Math.sin(t * 1.7 + 1.1) * 0.04) * fb;
+      this._tmpSwayEuler.set(Math.sin(t * 0.7 + 0.4) * 0.018 * fb, 0, Math.sin(t * 0.55) * 0.03 * fb);
+      this._tmpSwayQuat.setFromEuler(this._tmpSwayEuler);
+      this._tmpQuat.multiply(this._tmpSwayQuat);
+    }
 
     this.group.position.copy(pos).addScaledVector(right, this.lateralPush);
     this.group.quaternion.slerp(this._tmpQuat, Math.min(1, dt * 8));
@@ -1595,7 +1614,7 @@ export class HouseTank {
     }
 
     // Flooded coastline & storm-surge / monsoon flood wading wake spray
-    const showWake = (theme === 'flooded' || (weather && weather.floodLevel > 0.22)) && this.speed > 0.4;
+    const showWake = (theme === 'flooded' || this.floating || (weather && weather.floodLevel > 0.22)) && this.speed > 0.4;
     for (const wp of this.wakeParticles) {
       wp.mesh.visible = showWake;
       if (showWake) {

@@ -74,6 +74,10 @@ export class Route {
     const cx = this.getCenterX(s);
     const distFromTrack = Math.abs(x - cx);
 
+    // Open sea (Earth journeys): flat sea floor just under the water plane (y 0.42) so the tank floats
+    if (theme === 'ocean') {
+      return 0.1 + fbm2D(x * 0.02, z * 0.02, 2, this.seed + 333) * 0.05;
+    }
     // Flooded coastline & toxic swamp stay near water level y=0 along the route
     if (theme === 'flooded') {
       const bank = Math.max(0, (distFromTrack - 18) * 0.08);

@@ -996,3 +996,22 @@ body.touch-ui.tray-open #minimap { display: none; }
   body.touch-ui #rotate-hint { left: 8px; transform: none; max-width: calc(100% - 140px); white-space: normal; }
   body.touch-ui .hud-log { top: 84px; width: calc(100% - 140px); }
 }
+
+/* r10: gear pill + Earth map search */
+.hud-center-bottom .gear-pill { display: inline-flex; flex-direction: column; align-items: center; padding: 6px 14px; border-radius: 14px; color: #f8fafc; cursor: pointer; border-width: 2px; border-color: rgba(251, 191, 36, 0.7); }
+.gear-pill .gear-val { font-weight: 800; font-size: 14px; color: #fbbf24; }
+.gear-pill[data-gear="3"] .gear-val { color: #f97316; }
+#start-city-wrap.hidden { display: none; }
+#map-overlay .map-search { position: relative; margin-bottom: 8px; }
+#map-overlay #map-search { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.25); background: rgba(0,0,0,0.35); color: #fff; font-size: 14px; }
+#map-overlay #map-results { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+#map-overlay #map-results button { text-align: left; padding: 6px 8px; border-radius: 6px; border: 0; background: rgba(255,255,255,0.08); color: #fff; cursor: pointer; font-size: 13px; }
+#map-overlay #map-results button span { color: #a8a29e; font-size: 11px; margin-left: 4px; }
+#map-overlay #map-results button:hover { background: rgba(249,115,22,0.35); }
+#map-overlay .map-credit { font-size: 10px; color: #8b8580; margin-top: 10px; line-height: 1.35; }
+body.touch-ui .hud-center-bottom .gear-pill { padding: 4px 10px; border-radius: 12px; }
+body.touch-ui .gear-pill .gear-val { font-size: 12px; }
+body.touch-ui #map-overlay #map-search { font-size: 16px; padding: 7px 8px; }
+body.touch-ui #map-overlay .map-credit { font-size: 9px; }
+.hud-center-bottom .drive-row { display: flex; gap: 8px; align-items: stretch; }
+body.touch-ui .hud-center-bottom .drive-row { gap: 5px; }

@@ -16,8 +16,8 @@ import { EventSystem } from './systems/events.js';
 import { ZombieSystem } from './zombies/zombies.js';
 import { GameHUD } from './ui/hud.js';
 import { hasSavedGame, saveGame, loadSavedGame } from './save/save.js';
-import { WorldMap, Journey } from './world/worldmap.js';
-import { MapUI } from './ui/mapui.js';
+import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js';
+import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js';
 
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -37,14 +37,58 @@ const route = new Route(42);
 // Core game instances
 let state = createInitialGameState({});
 let world = new WorldSystem(scene, route, textures, state.config);
-// r9: world map + road journey (terrain follows the map; distance & speed are real)
-const worldMap = new WorldMap();
-const journey = new Journey(worldMap);
+// r10: real-Earth journey (Natural Earth + Koppen-Geiger terrain, real cities, real distances)
+const earth = new EarthData();
+const earthReady = earth.load().catch((err) => {
+  console.error('Earth data failed to load', err);
+  return null;
+});
+const journey = new EarthJourney(earth);
 world.journey = journey;
 let mapOpen = false;
 let mapUI = null;
 function saveExtras() {
-  return { journey: state.config.terrain === 'world' ? journey.serialize() : null };
+  if (state.config.terrain !== 'world' || !earth.ready) return { journey: null };
+  journey.gear = tank.gear;
+  return { journey: journey.serialize(tank.s) };
+}
+function gearWord() {
+  return `${GEAR_MPH[tank.gear]} mph (gear ${tank.gear + 1})`;
+}
+function setGear(g, quiet = false) {
+  tank.gear = Math.max(0, Math.min(2, g));
+  journey.gear = tank.gear;
+  if (!quiet) {
+    sound.playLever();
+    const sea = state.config.terrain === 'world' && journey.isSeaAtS(tank.s);
+    addLog(`Gear ${tank.gear + 1}: ${GEAR_MPH[tank.gear]} mph${sea && tank.gear === 2 ? ' (8 mph max while afloat)' : ''}.`, 'info');
+  }
+  if (hudReady) hud.setGear(tank.gear);
+}
+// Food & water used while the tank kept travelling with the game closed (never fatal)
+function applyOfflineUpkeep(seconds) {
+  const hrs = seconds / 3600;
+  const inv = state.inventory;
+  const meals = Math.floor(hrs / 5);
+  const drinks = Math.floor(hrs / 3);
+  const ate = Math.min(inv.food, meals);
+  const drank = Math.min(Math.floor(inv.water), drinks * 2);
+  const dogAte = Math.min(inv.dogFood, Math.floor(hrs / 8));
+  inv.food -= ate;
+  inv.water -= drank;
+  inv.dogFood -= dogAte;
+  const n = state.needs;
+  const fed = meals === 0 || ate >= meals;
+  const watered = drinks === 0 || drank >= drinks * 2;
+  n.hunger = fed ? Math.max(n.hunger, 55) : Math.max(20, Math.min(n.hunger, 40));
+  n.thirst = watered ? Math.max(n.thirst, 55) : Math.max(20, Math.min(n.thirst, 40));
+  n.energy = Math.max(n.energy, 70);
+  n.health = Math.max(n.health, 50);
+  if (state.dogNeeds) {
+    state.dogNeeds.hunger = dogAte >= Math.floor(hrs / 8) ? Math.max(state.dogNeeds.hunger, 55) : Math.max(20, state.dogNeeds.hunger - 20);
+    state.dogNeeds.thirst = Math.max(state.dogNeeds.thirst, 50);
+  }
+  return { ate, drank, dogAte };
 }
 let weather = new WeatherSystem(scene, textures, state.config);
 let poiManager = new POIManager(scene, route);
@@ -60,6 +104,8 @@ let statusOpen = false;
 let helpOpen = false;
 let gameSpeed = 1;
 let autoSaveAccum = 0;
+let lastAfloat = null;
+let earthTempTimer = 0;
 let hudAccum = 0;
 let audioAccum = 0;
 let currentInteract = null;
@@ -120,17 +166,30 @@ function applyNewConfig(cfg, savedPayload = null) {
   // Reconfigure world & weather
   world.config = state.config;
   const worldMode = state.config.terrain === 'world';
+  let offlineReport = null;
+  let journeyRestored = false;
   if (worldMode) {
-    const restored = !!(savedPayload && savedPayload.journey && journey.restore(savedPayload.journey));
-    if (!restored) journey.start(savedPayload ? savedPayload.tank.s : 0);
-    route.themeAt = (s) => journey.themeAtS(Math.max(0, s));
+    journeyRestored = !!(savedPayload && savedPayload.journey && journey.restore(savedPayload.journey, 0));
+    if (!journeyRestored) {
+      const startCity = earth.findCity(state.config.startCity || 'London') || earth.findCity('London');
+      journey.start(startCity ? startCity.id : 0, 0);
+    }
+    route.themeAt = (s) => journey.routeThemeAtS(Math.max(0, s));
+    if (journeyRestored && savedPayload.savedAt) {
+      const away = (Date.now() - savedPayload.savedAt) / 1000;
+      const destBefore = journey.destId;
+      const res = journey.advanceOffline(away, journey.gear, !!savedPayload.tank.targetMoving, 0);
+      if (res.dist > 50) offlineReport = { away, res, destBefore };
+    }
   } else {
     route.themeAt = null;
   }
   if (mapUI) mapUI.setEnabled(worldMode);
   world.clearChunks();
-  const initTheme = world.getThemeAtS(savedPayload ? savedPayload.tank.s : 0);
+  const initTheme = world.getThemeAtS(savedPayload && !worldMode ? savedPayload.tank.s : 0);
+  lastAfloat = null;
   world.activeTheme = initTheme;
+  earthTempTimer = 0;
   state.activeTerrain = initTheme;
   weather.config = state.config;
   weather.mode = state.config.weather || 'blizzard';
@@ -145,9 +204,13 @@ function applyNewConfig(cfg, savedPayload = null) {
   weather.syncSnowForTheme(initTheme);
 
   // Reset tank & entities
-  tank.s = savedPayload ? savedPayload.tank.s : 0;
+  // Earth journeys restart the 3D route at s = 0 each session (the journey keeps the real distance)
+  tank.s = savedPayload && !worldMode ? savedPayload.tank.s : 0;
+  tank.sOffset = worldMode ? journey.offset : 0;
   tank.targetMoving = savedPayload ? savedPayload.tank.targetMoving : true;
-  tank.speed = tank.targetMoving ? 1.1176 : 0;
+  if (offlineReport && offlineReport.res.arrived) tank.targetMoving = false;
+  setGear(worldMode && journeyRestored ? journey.gear : 0, true);
+  tank.speed = tank.targetMoving ? Math.min(1.1176 * [1, 4, 10][tank.gear], worldMode && journey.isSeaAtS(0) ? SEA_MPS : 99) : 0;
 
   // Restore shutters (vehicle & windows are indestructible)
   interior.shuttersClosed = !!(savedPayload && savedPayload.shuttersClosed);
@@ -189,15 +252,24 @@ function applyNewConfig(cfg, savedPayload = null) {
 
   if (!savedPayload) {
     if (worldMode) {
-      const here = journey.posAt(0, {});
-      const start = worldMap.nearestPlace(here.x, here.y).place;
-      addLog(`IRONHEARTH rolling out of ${start.name} at 2.5 mph. Press M for the world map and to pick a destination.`, 'info');
+      const start = earth.cities[journey.startId];
+      addLog(`IRONHEARTH rolling out of ${start.name}, ${start.country} at 2.5 mph. Press M for the world map to pick a destination; 1 / 2 / 3 = gears (2.5 / 10 / 25 mph).`, 'info');
     } else {
       addLog(`IRONHEARTH rolling at 2.5 mph across ${state.config.terrain} terrain.`, 'info');
     }
     addLog(`${state.config.dogName} is resting by the heater. Reactor ∞ nominal.`, 'info');
   } else {
     addLog('Resumed saved journey.', 'info');
+    if (offlineReport) {
+      const { away, res, destBefore } = offlineReport;
+      const up = applyOfflineUpkeep(res.seconds);
+      const h = mapUI ? mapUI.describeHere() : null;
+      addLog(
+        `While you were away (${fmtTime(away)}), IRONHEARTH drove ${fmtKm(res.dist)}${h ? ` and is now ${h.where} (${h.area})` : ''}. Used ${up.ate} food, ${up.drank} L water, ${up.dogAte} dog food.`,
+        'info'
+      );
+      if (res.arrived && destBefore !== null) addLog(`Arrived at ${earth.cities[destBefore].name} while you were away. IRONHEARTH has stopped.`, 'info');
+    }
   }
 
   phase = 'playing';
@@ -231,7 +303,7 @@ function handleInteract() {
     tank.toggleDrive();
     player.triggerInteractHand('tool');
     sound.playLever();
-    addLog(tank.targetMoving ? 'Engaged drive — accelerating to 2.5 mph.' : 'Pulled STOP lever — braking to a halt.', 'info');
+    addLog(tank.targetMoving ? `Engaged drive — accelerating to ${gearWord()}.` : 'Pulled STOP lever — braking to a halt.', 'info');
     return;
   }
   if (it.type === 'ladder') {
@@ -445,11 +517,33 @@ function handleReload() {
   }
 }
 
+// Earth journeys need the map data (≈0.4 MB) before the game can start
+function whenEarthReady(needed, fn) {
+  if (!needed || earth.ready) {
+    fn();
+    return;
+  }
+  hud.setLoadingNote && hud.setLoadingNote('Loading the world map…');
+  earthReady.then(() => {
+    hud.setLoadingNote && hud.setLoadingNote('');
+    if (!earth.ready) {
+      alert('The world map could not be loaded. Check your connection and reload the page.');
+      return;
+    }
+    fn();
+  });
+}
+
 const hud = new GameHUD({
-  onStartNew: (cfg) => applyNewConfig(cfg, null),
+  onStartNew: (cfg) => whenEarthReady(cfg.terrain === 'world', () => applyNewConfig(cfg, null)),
   onContinue: () => {
     const saved = loadSavedGame();
-    if (saved) applyNewConfig(saved.state.config, saved);
+    if (saved) whenEarthReady(saved.state.config.terrain === 'world', () => applyNewConfig(saved.state.config, saved));
+  },
+  onGear: () => {
+    if (phase !== 'playing') return;
+    sound.init();
+    setGear((tank.gear + 1) % 3);
   },
   onDismissHelp: () => {
     helpOpen = false;
@@ -461,7 +555,7 @@ const hud = new GameHUD({
     sound.init();
     tank.toggleDrive();
     sound.playLever();
-    addLog(tank.targetMoving ? 'Tank driving at 2.5 mph.' : 'Tank STOPPED.', 'info');
+    addLog(tank.targetMoving ? `Tank driving at ${gearWord()}.` : 'Tank STOPPED.', 'info');
   },
   onCycleSpeed: () => {
     gameSpeed = gameSpeed === 1 ? 2 : gameSpeed === 2 ? 4 : 1;
@@ -560,29 +654,36 @@ hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shad
 });
 
 hudReady = true;
-mapUI = new MapUI({
-  map: worldMap,
+earthReady.then(() => {
+  if (earth.ready) hud.setCityList(earth.cities.slice(0, 1500));
+});
+mapUI = new EarthMapUI({
+  earth,
   journey,
   getTankS: () => tank.s,
   getSpeedMps: () => tank.speed,
   getGameSpeed: () => gameSpeed,
+  getGear: () => tank.gear,
   onSetDestination: (id) => {
     const changed = journey.setDestination(id, tank.s);
     if (changed === null) {
-      addLog('No road route to that place.', 'warn');
+      addLog('No route to that place.', 'warn');
       return;
     }
     world.invalidateChunksFrom(changed);
-    const p = worldMap.places[id];
-    const km = (journey.remainingToDest(tank.s) / 1000).toFixed(1);
+    const p = earth.cities[id];
+    const split = journey.remainingSplit(tank.s);
     if (!tank.targetMoving) tank.toggleDrive();
     sound.playLever();
-    addLog(`Destination set: ${p.name} (${p.typeLabel}), ${km} km by road. IRONHEARTH is driving there now.`, 'info');
+    addLog(
+      `Destination set: ${p.name}, ${p.country} — ${fmtKm(split.land + split.sea)}${split.sea > 1000 ? ` (${fmtKm(split.sea)} afloat)` : ''}. About ${fmtTime(journey.etaSeconds(split, [1.1176, 4.4704, 11.176][tank.gear]))} non-stop at ${gearWord()}.`,
+      'info'
+    );
   },
   onClearDestination: () => {
     const changed = journey.clearDestination(tank.s);
     if (changed !== null) world.invalidateChunksFrom(changed);
-    addLog('Trip cancelled — following the road again.', 'info');
+    addLog('Trip cancelled — roaming on the current heading.', 'info');
   },
   onOpen: () => {
     mapOpen = true;
@@ -608,7 +709,7 @@ window.addEventListener('keydown', (e) => {
       sound.playUI();
       mapUI.toggle();
     } else {
-      addLog('World map is available in "World Map Journey" terrain (choose it on the start screen).', 'info');
+      addLog('The world map is available in "Real Earth Journey" terrain (choose it on the start screen).', 'info');
     }
     return;
   }
@@ -688,11 +789,14 @@ window.addEventListener('keydown', (e) => {
       const r = interior.toggleNearestLight(player.floorLevel, player.localPos.z);
       if (r) addLog(`${r.name} light switched ${r.on ? 'ON' : 'OFF'}. (N = this room, Shift+N = all lights)`, 'info');
     }
+  } else if ((e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') && phase === 'playing') {
+    sound.init();
+    setGear(Number(e.code.slice(5)) - 1);
   } else if (e.code === 'KeyF') {
     sound.init();
     tank.toggleDrive();
     sound.playLever();
-    addLog(tank.targetMoving ? 'Tank driving at 2.5 mph.' : 'Tank STOPPED.', 'info');
+    addLog(tank.targetMoving ? `Tank driving at ${gearWord()}.` : 'Tank STOPPED.', 'info');
   } else if (e.code === 'KeyQ') {
     dog.callToPlayer(player);
     addLog(`Called ${state.config.dogName}.`, 'info');
@@ -786,6 +890,12 @@ window.addEventListener('pagehide', () => {
     saveGame(state, tank, interior, player, weather, saveExtras());
   }
 });
+// Phones rarely fire pagehide: save whenever the tab is hidden so the trip carries on correctly
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && (phase === 'playing' || phase === 'paused')) {
+    saveGame(state, tank, interior, player, weather, saveExtras());
+  }
+});
 
 // Expose inspection / QA helper for automated browser verification
 window.__IRONHEARTH__ = {
@@ -794,6 +904,8 @@ window.__IRONHEARTH__ = {
   _pipeline: () => pipeline,
   _zombies: () => zombies,
   _journey: () => journey,
+  _earth: () => earth,
+  setGear: (g) => setGear(g, true),
   _mapUI: () => mapUI,
   _tankObj: () => tank,
   _tank: () => tank,
@@ -850,7 +962,7 @@ window.__IRONHEARTH__ = {
   },
   setTerrainAndWeather: (terrainType, weatherType = 'clear') => {
     state.config.terrain = terrainType;
-    route.themeAt = terrainType === 'world' ? (s) => journey.themeAtS(Math.max(0, s)) : null;
+    route.themeAt = terrainType === 'world' ? (s) => journey.routeThemeAtS(Math.max(0, s)) : null;
     if (mapUI) mapUI.setEnabled(terrainType === 'world');
     if (terrainType === 'world') terrainType = journey.themeAtS(tank.s);
     state.activeTerrain = terrainType;
@@ -1074,6 +1186,33 @@ function animate(now) {
     const dayLenSec = (state.config.dayLengthMin || 20) * 60;
 
     const t0 = performance.now();
+    if (state.config.terrain === 'world' && earth.ready) {
+      const afloat = journey.isSeaAtS(tank.s);
+      tank.floating = afloat;
+      tank.speedCap = afloat || journey.isSeaAtS(tank.s + 25) ? SEA_MPS : Infinity;
+      tank.sOffset = journey.offset;
+      zombies.noSpawn = afloat;
+      earthTempTimer -= rawDt;
+      if (earthTempTimer <= 0) {
+        earthTempTimer = 2;
+        const hp = journey.posAt(tank.s, {});
+        const cl = journey.classAtS(tank.s);
+        // rough annual mean by latitude, adjusted for the ground under the tank
+        let t = 27 - 0.0056 * hp.lat * hp.lat;
+        t += [-1, -1, -22, -6, 5, -3, 3, 0, 0, 1, 0, -2, -8, 1, 0][cl] || 0;
+        weather.earthBaseC = t;
+      }
+      if (afloat !== lastAfloat) {
+        if (lastAfloat !== null) addLog(afloat ? 'IRONHEARTH is afloat — sealed hull, paddling treads, 8 mph max.' : 'Treads bite on land again.', 'info');
+        lastAfloat = afloat;
+      }
+    } else {
+      weather.earthBaseC = null;
+      tank.floating = false;
+      tank.speedCap = Infinity;
+      zombies.noSpawn = false;
+      lastAfloat = null;
+    }
     tank.update(simDt, world.activeTheme, weather, state.dayFraction);
     world.update(simDt, tank.group.position, tank.s, state.dayFraction, weather, false);
     state.activeTerrain = world.activeTheme;
@@ -1136,8 +1275,8 @@ function animate(now) {
       if (jr.arrived && destBefore !== null) {
         if (tank.targetMoving) tank.toggleDrive();
         sound.playLever();
-        addLog(`Arrived at ${worldMap.places[destBefore].name}. IRONHEARTH has stopped. (F = drive on, M = new destination)`, 'info');
-        world.invalidateChunksFrom(destSBefore);
+        addLog(`Arrived at ${earth.cities[destBefore].name}, ${earth.cities[destBefore].country}. IRONHEARTH has stopped. (F = drive on, M = new destination)`, 'info');
+        world.invalidateChunksFrom(destSBefore - journey.offset);
       }
     }
 

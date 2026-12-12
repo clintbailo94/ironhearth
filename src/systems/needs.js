@@ -8,6 +8,7 @@ export function createInitialGameState(config) {
       dogName: config.dogName || 'Rusty',
       zombies: config.zombies || 'common',
       terrain: config.terrain || 'polar',
+      startCity: config.startCity || 'London',
       weather: config.weather || 'blizzard',
       extremeEvents: config.extremeEvents || 'occasional',
       hurricaneCategory: config.hurricaneCategory || 'random',

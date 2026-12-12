@@ -73,6 +73,7 @@
     <!-- Bottom-centre interaction prompt + START/STOP pill -->
     <div class="hud-center-bottom">
       <div class="interact-prompt glass hidden" id="interact-prompt">E: Pull Lever (STOP)</div>
+      <div class="drive-row">
       <button class="drive-pill glass moving" id="drive-pill" title="Toggle Start / Stop (F)">
         <span class="drive-dot"></span>
         <span class="drive-text">
@@ -81,6 +82,11 @@
         </span>
         <span class="drive-arrows" id="drive-arrows">▶ ▶ ▶</span>
       </button>
+      <button class="gear-pill glass" id="gear-pill" title="Change gear (keys 1 / 2 / 3)">
+        <span class="drive-sub">GEAR [1 2 3]</span>
+        <span class="gear-val" id="gear-val">1 · 2.5 mph</span>
+      </button>
+      </div>
     </div>
 
     <!-- Bottom-right compact inventory strip -->
@@ -144,7 +150,7 @@
         <label>
           <span>Terrain</span>
           <select id="opt-terrain">
-            <option value="world" selected>World Map Journey — terrain follows the map (Default)</option>
+            <option value="world" selected>Real Earth Journey — real countries, cities &amp; distances (Default)</option>
             <option value="polar">Frozen Polar Ice</option>
             <option value="ash">Ash Wasteland</option>
             <option value="city">Ruined City</option>
@@ -160,11 +166,16 @@
             <option value="mixed">Mixed (Rotates All 12 Terrains)</option>
           </select>
         </label>
+        <label id="start-city-wrap">
+          <span>Start City (Earth Journey)</span>
+          <input id="opt-start-city" type="text" value="London" list="start-city-list" maxlength="40" autocomplete="off" />
+          <datalist id="start-city-list"></datalist>
+        </label>
         <label>
           <span>Weather</span>
           <select id="opt-weather">
             <optgroup label="Standard">
-              <option value="blizzard" selected>Blizzard (Default)</option>
+              <option value="blizzard">Blizzard</option>
               <option value="clear">Clear</option>
               <option value="snow">Snow</option>
               <option value="rain">Rain</option>
@@ -176,7 +187,7 @@
               <option value="radioactive">Radioactive Dust</option>
               <option value="ashfall">Volcanic Ash Fall</option>
               <option value="fog">Dense Fog</option>
-              <option value="dynamic">Dynamic (Matches Terrain)</option>
+              <option value="dynamic" selected>Dynamic (Matches Terrain) — Default</option>
             </optgroup>
             <optgroup label="Extreme">
               <option value="hurricane">Hurricane (Cat 1–5)</option>
@@ -214,9 +225,9 @@
         <label>
           <span>Temperature</span>
           <select id="opt-temperature">
-            <option value="mild">Mild</option>
+            <option value="mild" selected>Mild / real climate (Default)</option>
             <option value="cold">Cold</option>
-            <option value="extreme" selected>Extreme (−60 °C)</option>
+            <option value="extreme">Extreme (−60 °C; nuclear winter on Earth trips)</option>
           </select>
         </label>
         <label>
@@ -238,7 +249,7 @@
       </div>
 
       <div class="setup-footer">
-        <div class="setup-hint">Uranium Reactor ∞ · Fixed 2.5 mph auto-route · Only START / STOP control</div>
+        <div class="setup-hint" id="setup-hint">Uranium Reactor ∞ · Real-world journeys · Gears 2.5 / 10 / 25 mph · Floats at sea</div>
         <button id="btn-start-game" class="btn-primary">LAUNCH IRONHEARTH</button>
       </div>
     </div>
@@ -252,16 +263,16 @@
         <div><strong>Click screen</strong> — Lock mouse &amp; look around</div>
         <div><strong>W A S D</strong> — Walk · <strong>Shift</strong> Run · <strong>Ctrl</strong> Crouch · <strong>Space</strong> Jump</div>
         <div><strong>E</strong> — Interact (Lever, Kitchen Cook, Workbench Craft, Radio, Suit Rack, Medical, Greenhouse, Turret, Loot)</div>
-        <div><strong>F</strong> — Start / Stop tank (2.5 mph / STOPPED) · <strong>L</strong> — Roof Searchlight</div>
+        <div><strong>F</strong> — Start / Stop tank · <strong>1 / 2 / 3</strong> — Gears: 2.5 / 10 / 25 mph (8 mph max afloat) · <strong>L</strong> — Roof Searchlight</div>
         <div><strong>B</strong> — Blast Shutters (protect glass) · <strong>K</strong> — Fold Solar Panels · <strong>G</strong> — Smoke Grenade</div>
-        <div><strong>N</strong> — Room light on/off · <strong>Shift+N</strong> — All cabin lights · <strong>E</strong> on sofa / bed — Sit or lie down (<strong>Z</strong> Sleep in bed) · <strong>J</strong> — Dog barking on/off · <strong>V</strong> — Outside view of the tank (mouse orbits, wheel zooms) · <strong>M</strong> — World map: click a town, press Drive here, and IRONHEARTH drives there in real time</div>
+        <div><strong>N</strong> — Room light on/off · <strong>Shift+N</strong> — All cabin lights · <strong>E</strong> on sofa / bed — Sit or lie down (<strong>Z</strong> Sleep in bed) · <strong>J</strong> — Dog barking on/off · <strong>V</strong> — Outside view of the tank (mouse orbits, wheel zooms) · <strong>M</strong> — Real world map: click or search a city, press Drive here, and IRONHEARTH drives there in real time (long trips take days; it keeps going while the game is closed)</div>
         <div><strong>Q</strong> — Call dog · <strong>Tab</strong> — Status · <strong>P</strong> — FPS · <strong>M</strong> — Audio Mix Debug · <strong>E</strong> — Interact / Scrape Ice</div>
       </div>
       <div class="touch-help touch-only">
         <div><strong>Left thumb stick</strong> — walk (push to the edge outside to run)</div>
         <div><strong>Drag anywhere on the right</strong> — look around</div>
-        <div><strong>USE</strong> — the action shown at the bottom (sit, cook, lever, hatch…) · <strong>START/STOP pill</strong> — drive or stop</div>
-        <div><strong>MAP</strong> — world map: tap a town, then <strong>Drive here</strong>; pinch to zoom, drag to move · <strong>VIEW</strong> — outside view of the tank</div>
+        <div><strong>USE</strong> — the action shown at the bottom (sit, cook, lever, hatch…) · <strong>START/STOP pill</strong> — drive or stop · <strong>GEAR pill</strong> — 2.5 / 10 / 25 mph</div>
+        <div><strong>MAP</strong> — real world map: tap or search a city, then <strong>Drive here</strong>; pinch to zoom, drag to move. The trip carries on while the game is closed · <strong>VIEW</strong> — outside view of the tank</div>
         <div><strong>♥</strong> (top bar) — survivor &amp; dog stats · <strong>MORE</strong> — shutters, searchlight, smoke, lights, dog, sleep, status</div>
       </div>
       <p class="help-tip">Tip: Stop the tank near a green radar marker and open the Rear Hatch to step outside and scavenge!</p>

@@ -1525,6 +1525,15 @@ export class WeatherSystem {
   getTemperatureC(theme, dayFraction) {
     const p = this.getProfile();
     let base = 4;
+    // Earth journeys: real climate for the latitude/terrain, the setting adds a "nuclear winter"
+    if (this.earthBaseC !== null && this.earthBaseC !== undefined) {
+      const mod = this.config.temperature === 'extreme' ? -25 : this.config.temperature === 'cold' ? -10 : 0;
+      const diurnalE = Math.sin((dayFraction - 0.25) * Math.PI * 2) * 5;
+      let offE = p.tempOffset;
+      if (this.phase === 'aftermath') offE *= 0.25;
+      else if (this.phase === 'buildup') offE *= 0.55;
+      return Math.round(this.earthBaseC + mod + offE * 0.5 + diurnalE);
+    }
     if (this.config.temperature === 'extreme') base = -42;
     else if (this.config.temperature === 'cold') base = -14;
     else base = 10;

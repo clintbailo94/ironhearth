@@ -569,7 +569,7 @@ export class ZombieSystem {
 
     this.spawnCooldown -= dt;
     const livingCount = this.zombies.filter((z) => z.alive).length;
-    if (this.spawnCooldown <= 0 && livingCount < targetCap) {
+    if (this.spawnCooldown <= 0 && livingCount < targetCap && !this.noSpawn) {
       this.spawnZombie(tank, theme, Math.random() < 0.65);
       this.spawnCooldown = setting === 'horde' ? 2.2 : setting === 'common' ? 4.5 : 9.0;
     }

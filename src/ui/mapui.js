@@ -32,7 +32,7 @@ export function fmtDuration(sec) {
 }
 
 // ---------------------------------------------------------------- per-pixel land colour
-function landColour(map, x, y, region, detail, out) {
+export function landColour(map, x, y, region, detail, out) {
   const base = REGION_COLOURS[region] || REGION_COLOURS.grassland;
   let r = base[0];
   let g = base[1];

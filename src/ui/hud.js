@@ -98,6 +98,7 @@ export class GameHUD {
         survivorName: document.getElementById('opt-survivor').value.trim() || 'Survivor',
         dogName: document.getElementById('opt-dog').value.trim() || 'Rusty',
         terrain: document.getElementById('opt-terrain').value,
+        startCity: (document.getElementById('opt-start-city')?.value || 'London').trim() || 'London',
         weather: document.getElementById('opt-weather').value,
         extremeEvents: document.getElementById('opt-extreme-events')?.value || 'occasional',
         hurricaneCategory: catVal === 0 ? 'random' : catVal,
@@ -121,6 +122,25 @@ export class GameHUD {
     });
 
     this.drivePill.addEventListener('click', () => this.cb.onToggleDrive());
+    this.gearPill = document.getElementById('gear-pill');
+    this.gearVal = document.getElementById('gear-val');
+    if (this.gearPill) this.gearPill.addEventListener('click', () => this.cb.onGear && this.cb.onGear());
+    const terrSel = document.getElementById('opt-terrain');
+    const cityWrap = document.getElementById('start-city-wrap');
+    if (terrSel && cityWrap) {
+      const sync = () => cityWrap.classList.toggle('hidden', terrSel.value !== 'world');
+      terrSel.addEventListener('change', () => {
+        sync();
+        // a real-Earth trip reads best with weather & temperature that follow the real climate
+        if (terrSel.value === 'world') {
+          const w = document.getElementById('opt-weather');
+          const t = document.getElementById('opt-temperature');
+          if (w) w.value = 'dynamic';
+          if (t) t.value = 'mild';
+        }
+      });
+      sync();
+    }
     document.getElementById('btn-speed').addEventListener('click', () => this.cb.onCycleSpeed());
     document.getElementById('btn-pause').addEventListener('click', () => this.cb.onTogglePause());
     document.getElementById('btn-resume').addEventListener('click', () => this.cb.onTogglePause());
@@ -377,6 +397,25 @@ export class GameHUD {
       <div><strong>POIs Looted:</strong> ${state.stats.poisLooted}</div>
       <div><strong>Crops Harvested:</strong> ${state.stats.cropsHarvested}</div>
     `;
+  }
+
+  setGear(g) {
+    if (this.gearVal) this.gearVal.textContent = `${g + 1} · ${[2.5, 10, 25][g]} mph`;
+    if (this.gearPill) this.gearPill.dataset.gear = String(g + 1);
+  }
+
+  // Fill the start-city suggestions once the Earth data is in
+  setCityList(cities) {
+    const dl = document.getElementById('start-city-list');
+    if (!dl) return;
+    dl.innerHTML = cities.map((c) => `<option value="${String(c.name).replace(/"/g, '&quot;')}">${String(c.country).replace(/</g, '&lt;')}</option>`).join('');
+  }
+
+  setLoadingNote(text) {
+    const el = document.getElementById('setup-hint');
+    if (!el) return;
+    if (!this._hintDefault) this._hintDefault = el.textContent;
+    el.textContent = text || this._hintDefault;
   }
 
   setSpeedBadge(speedMult) {
