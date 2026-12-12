@@ -186,6 +186,7 @@ export class TankInterior {
     this._buildRoofDeck();
     this._buildCozyExtras();
     this._buildLighting();
+    this._removeSelfGlow();
     this._mergeStaticInterior();
     this._applyBodyScale();
   }
@@ -3091,9 +3092,41 @@ export class TankInterior {
     this.group.add(this.dustMotes);
   }
 
+  // r14 (owner): no item gives off its own light. Unlit (self-glowing) materials become ordinary lit
+  // materials and emissive glow is switched off, so with the lamps off the cabin goes dark.
+  // Kept as-is: the ceiling lamp bulbs (they follow the light switches), the grow-lamp bar and the
+  // see-through window effects (frost, rain, light spill, shadow decals, steam).
+  _removeSelfGlow() {
+    const keep = new Set(this.practicalLights.map((pl) => pl.bulbMat));
+    if (this.growLampBarMat) keep.add(this.growLampBarMat);
+    const swap = new Map();
+    const fix = (m) => {
+      if (!m || keep.has(m)) return m;
+      if (m.isMeshBasicMaterial && !m.transparent) {
+        let n = swap.get(m);
+        if (!n) {
+          n = new THREE.MeshStandardMaterial({ color: m.color.clone(), map: m.map || null, side: m.side, roughness: 0.6, metalness: 0.1 });
+          swap.set(m, n);
+        }
+        return n;
+      }
+      if (m.emissive && m.emissiveIntensity > 0) { m.emissive.setHex(0x000000); m.emissiveIntensity = 0; }
+      return m;
+    };
+    this.group.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      o.material = Array.isArray(o.material) ? o.material.map(fix) : fix(o.material);
+    });
+    if (this.leverKnobMat) this.leverKnobMat.emissiveIntensity = 0;
+  }
+
+  // r14: how lit the room around the player is by its ceiling lamps (0 = all off, 1 = all on)
+  getLampLevel() { return this._lampLevel == null ? 1 : this._lampLevel; }
+
   _buildLighting() {
     // Dim, moody warm 2700K cabin bounce light (~45% dimmer for cozy dusk feel)
     const interiorBounce = new THREE.HemisphereLight(0xffd094, 0x261c16, 0.22);
+    this.interiorBounce = interiorBounce;
     interiorBounce.position.set(0, 3.2, 0);
     this.group.add(interiorBounce);
 
@@ -3245,7 +3278,7 @@ export class TankInterior {
     const targetLeverRot = tank.targetMoving ? -0.45 : 0.45;
     this.leverPivot.rotation.x += (targetLeverRot - this.leverPivot.rotation.x) * Math.min(1, dt * 10);
     this.leverKnobMat.color.setHex(tank.targetMoving ? 0x22c55e : 0xef4444);
-    this.leverKnobMat.emissive.setHex(tank.targetMoving ? 0x16a34a : 0xb91c1c);
+    // r14: knob colour only, no glow
 
     // Animate doors
     for (const d of Object.values(this.doors)) {
@@ -3278,7 +3311,7 @@ export class TankInterior {
       this.growLampBarMat.color.setHex(isNight ? 0xf3e8ff : 0xe2e8f0);
     }
     if (this.heaterLight) {
-      this.heaterLight.visible = this.isInside && pFloor === 0 && pZ > -3.2 && pZ < 2.8;
+      this.heaterLight.visible = false; // r14 owner: the heater no longer lights the room
     }
 
     // Reactor hiccup light flicker & room-based light culling (< 8 active point/spot lights!)
@@ -3295,14 +3328,19 @@ export class TankInterior {
       flickMult = 0.97 + Math.sin(t * 3.1) * 0.03;
     }
     if (this.isInside) {
+      let near = 0, nearOn = 0;
       for (const pl of this.practicalLights) {
         const sameFloor = pl.floor === pFloor;
         const nearRoom = Math.abs(pl.zCenter - pZ) <= pl.activeRange;
+        if (sameFloor && nearRoom) { near++; if (pl.on !== false) nearOn++; }
         pl.light.visible = sameFloor && nearRoom && pl.on !== false;
         if (pl.light.visible) {
           pl.light.intensity = pl.baseIntensity * flickMult;
         }
       }
+      const lvl = near ? nearOn / near : 0;
+      this._lampLevel = this._lampLevel == null ? lvl : this._lampLevel + (lvl - this._lampLevel) * Math.min(1, dt * 6);
+      if (this.interiorBounce) this.interiorBounce.intensity = 0.22 * (0.3 + 0.7 * this._lampLevel);
       if (this._moteUniforms && this.dustMotes && this.dustMotes.visible) {
         this._moteUniforms.uTime.value = t;
       }

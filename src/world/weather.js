@@ -1255,6 +1255,18 @@ export class WeatherSystem {
     this.debrisTrails.visible = false;
     this.scene.add(this.debrisTrails);
 
+    // r14 (owner): never draw storm debris or its gust trails inside the cabin, whatever the frame timing
+    for (const m of [sheetMat, barrelMat, carMat, this.debrisTrailMat]) this._hullClipMaterial(m);
+
+    // r14: start every debris piece hidden (an unset instance sits at the world origin = inside the tank at the start)
+    {
+      const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+      for (const [m, n] of [[this.sheetMesh, this.sheetMax], [this.barrelMesh, this.barrelMax], [this.carMesh, this.carMax]]) {
+        for (let i = 0; i < n; i++) m.setMatrixAt(i, zero);
+        m.instanceMatrix.needsUpdate = true;
+      }
+    }
+
     this.debrisItems = [];
     const total = this.sheetMax + this.barrelMax + this.carMax;
     for (let i = 0; i < total; i++) {
@@ -1335,6 +1347,33 @@ export class WeatherSystem {
       };
     }
     return this._hullU;
+  }
+
+  // r14: discard any fragment of a lit/line material that falls inside the tank hull box
+  _hullClipMaterial(mat) {
+    const hu = this._hullUniforms();
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uHullInv = hu.uHullInv;
+      shader.uniforms.uHull = hu.uHull;
+      shader.uniforms.uHullZ = hu.uHullZ;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vHullW;')
+        .replace('#include <project_vertex>', `#include <project_vertex>
+          vec4 hullW = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            hullW = instanceMatrix * hullW;
+          #endif
+          vHullW = (modelMatrix * hullW).xyz;`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vHullW;\nuniform mat4 uHullInv;\nuniform vec4 uHull;\nuniform vec2 uHullZ;')
+        .replace('void main() {', `void main() {
+          if (uHull.w > 0.5) {
+            vec3 hl = (uHullInv * vec4(vHullW, 1.0)).xyz;
+            if (abs(hl.x) < uHull.x && hl.y > uHull.y && hl.y < uHull.z && hl.z > uHullZ.x && hl.z < uHullZ.y) discard;
+          }`);
+    };
+    mat.customProgramCacheKey = () => 'hullclip-r14';
+    mat.needsUpdate = true;
   }
 
   setHull(tankMatrixWorld, halfX) {
@@ -1877,7 +1916,18 @@ export class WeatherSystem {
       const baseVx = (this.windVec.x || 22) * 0.9;
       const baseVz = (this.windVec.z || 10) * 0.9;
 
-      const updateBatch = (mesh, startIdx, maxCnt, activeCnt, isSheet) => {
+      // r14 (owner): debris and its white gust trails flew through the cabin in a Cat 5 storm.
+      // Test each piece against the real tank hull box (tank-local space), padded by the piece's size.
+      const hullInv = this._hullUniforms().uHullInv.value;
+      const hullOn = this._hullUniforms().uHull.value.w > 0.5;
+      const hullHalfX = this._hullUniforms().uHull.value.x;
+      const hv = this._hullTestVec || (this._hullTestVec = new THREE.Vector3());
+      const nearHull = (x, y, z, pad) => {
+        if (!hullOn) return Math.hypot(x - anchorPos.x, z - anchorPos.z) < 6.8 && y - anchorPos.y < 6.8;
+        hv.set(x, y, z).applyMatrix4(hullInv);
+        return Math.abs(hv.x) < hullHalfX + pad && hv.y > -1 && hv.y < 6.2 + pad && hv.z > -5.1 - pad && hv.z < 6.2 + pad;
+      };
+      const updateBatch = (mesh, startIdx, maxCnt, activeCnt, isSheet, pad = 1.2) => {
         for (let i = 0; i < maxCnt; i++) {
           if (i >= activeCnt) {
             this.debrisDummy.scale.set(0, 0, 0);
@@ -1908,14 +1958,19 @@ export class WeatherSystem {
           const wxPos = anchorPos.x + d.x;
           const wyPos = anchorPos.y + d.y;
           const wzPos = anchorPos.z + d.z;
-          const inHull = Math.hypot(d.x, d.z) < 6.8 && d.y < 6.8; // never fly through the tank
+          const tvx = vx * 0.08, tvz = vz * 0.08;
+          const inHull = nearHull(wxPos, wyPos, wzPos, pad) || (isSheet && nearHull(wxPos - tvx, wyPos, wzPos - tvz, 0.4)); // never fly through the tank
           this.debrisDummy.position.set(wxPos, wyPos, wzPos);
           this.debrisDummy.rotation.set(d.rx, d.ry, d.rz);
           this.debrisDummy.scale.setScalar(inHull ? 0 : 1);
           this.debrisDummy.updateMatrix();
           mesh.setMatrixAt(i, this.debrisDummy.matrix);
 
-          if (isSheet) {
+          if (isSheet && inHull) {
+            const tidx = i * 6;
+            trailArr[tidx] = trailArr[tidx + 1] = trailArr[tidx + 2] = 0;
+            trailArr[tidx + 3] = trailArr[tidx + 4] = trailArr[tidx + 5] = 0;
+          } else if (isSheet) {
             const tidx = i * 6;
             trailArr[tidx] = wxPos;
             trailArr[tidx + 1] = wyPos;
@@ -1931,7 +1986,7 @@ export class WeatherSystem {
       updateBatch(this.sheetMesh, 0, this.sheetMax, sheetCount, true);
       updateBatch(this.barrelMesh, this.sheetMax, this.barrelMax, barrelCount, false);
       if (this.carMesh.visible) {
-        updateBatch(this.carMesh, this.sheetMax + this.barrelMax, this.carMax, carCount, false);
+        updateBatch(this.carMesh, this.sheetMax + this.barrelMax, this.carMax, carCount, false, 3.0);
       }
       if (this.debrisTrails.visible) {
         this.debrisTrailGeo.attributes.position.needsUpdate = true;

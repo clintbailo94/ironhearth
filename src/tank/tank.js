@@ -961,7 +961,7 @@ export class HouseTank {
       const pHead = new THREE.Mesh(makeBevelBox(0.24, 0.20, 0.28, 0.02), hullMat);
       pHead.position.set(0.55, 5.82, -3.58);
       this.group.add(pHead);
-      const pLens = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.10), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+      const pLens = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.10), new THREE.MeshStandardMaterial({ color: 0x2a6f8f, roughness: 0.2 }));
       pLens.position.set(0.55, 5.82, -3.73);
       pLens.rotation.y = Math.PI;
       this.group.add(pLens);
@@ -1100,6 +1100,57 @@ export class HouseTank {
     bumpBack.position.set(0, 2.06, 5.74);
     bumpBack.castShadow = true;
     this.group.add(bumpBack);
+    // r14 (owner): close the open gaps either side of the bump box. The rear hull wall only covered the
+    // upper storey, so beside the box (x = 1.34..1.90) you could see straight into the hull.
+    for (const sx of [-1, 1]) {
+      const flank = new THREE.Mesh(makeBevelBox(0.60, 2.16, 0.22, 0.03), hullMat);
+      flank.position.set(sx * 1.60, 2.03, 4.38);
+      flank.castShadow = true;
+      this.group.add(flank);
+      // Corner trim strip where the flank meets the bump box side wall
+      const cTrim = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.16, 0.08), trimMat);
+      cTrim.position.set(sx * 1.32, 2.03, 4.50);
+      this.group.add(cTrim);
+    }
+    // r14 (owner): the inside face of the outer door, so it can be seen from inside the bump space
+    {
+      const doorX = -0.35, zi = 5.655;
+      const inDoorMat = new THREE.MeshStandardMaterial({ color: 0x7a828c, roughness: 0.55, metalness: 0.25 });
+      const inFrameMat = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.5, metalness: 0.35 });
+      for (const [w, h, x, y] of [[0.12, 2.02, doorX - 0.56, 2.04], [0.12, 2.02, doorX + 0.56, 2.04], [1.24, 0.12, doorX, 3.0]]) {
+        const fr = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.07), inFrameMat);
+        fr.position.set(x, y, zi - 0.01);
+        this.group.add(fr);
+      }
+      const inLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.84, 0.05), inDoorMat);
+      inLeaf.position.set(doorX, 2.04, zi);
+      this.group.add(inLeaf);
+      for (const py of [1.55, 2.25]) {
+        const pnl = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.5, 0.025), inDoorMat);
+        pnl.position.set(doorX, py, zi - 0.035);
+        this.group.add(pnl);
+      }
+      // Porthole ring + dark glass
+      const inRing = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.03, 8, 20), inFrameMat);
+      inRing.position.set(doorX, 2.72, zi - 0.03);
+      this.group.add(inRing);
+      const inGlass = new THREE.Mesh(new THREE.CircleGeometry(0.13, 20), new THREE.MeshStandardMaterial({ color: 0x1d2a33, roughness: 0.05, metalness: 0.6 }));
+      inGlass.position.set(doorX, 2.72, zi - 0.026);
+      inGlass.rotation.y = Math.PI;
+      this.group.add(inGlass);
+      // Hinges (left), lever handle + yellow latch bar (right)
+      for (const hy of [1.35, 2.7]) {
+        const h = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 10), inFrameMat);
+        h.position.set(doorX - 0.5, hy, zi - 0.04);
+        this.group.add(h);
+      }
+      const hb = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.14, 0.05), inFrameMat);
+      hb.position.set(doorX + 0.38, 2.0, zi - 0.045);
+      this.group.add(hb);
+      const lv = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.035, 0.035), new THREE.MeshStandardMaterial({ color: 0xb58a1c, roughness: 0.5, metalness: 0.4 }));
+      lv.position.set(doorX + 0.31, 2.0, zi - 0.085);
+      this.group.add(lv);
+    }
     // r9: proper rear hatch door that actually stands proud of the back plate (was buried inside it)
     {
       const doorX = -0.35;
@@ -1128,7 +1179,7 @@ export class HouseTank {
       this.group.add(ring);
       const port = new THREE.Mesh(
         new THREE.CircleGeometry(0.13, 20),
-        new THREE.MeshStandardMaterial({ color: 0x1d2a33, roughness: 0.05, metalness: 0.6, emissive: 0x2a1c0c, emissiveIntensity: 0.35 })
+        new THREE.MeshStandardMaterial({ color: 0x1d2a33, roughness: 0.05, metalness: 0.6 }) // r14: no glow
       );
       port.position.set(doorX, 2.72, 5.895);
       this.group.add(port);
@@ -1145,7 +1196,7 @@ export class HouseTank {
       lever.position.set(doorX + 0.31, 2.0, 5.94);
       this.group.add(lever);
       // Amber door lamp above the frame
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.07, 0.09), new THREE.MeshBasicMaterial({ color: 0xffa640 }));
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.07, 0.09), new THREE.MeshStandardMaterial({ color: 0x8a5a24, roughness: 0.5 })); // r14: unlit
       lamp.position.set(doorX, 3.12, 5.9);
       this.group.add(lamp);
     }
@@ -1242,7 +1293,7 @@ export class HouseTank {
 
       const lens = new THREE.Mesh(
         new THREE.CircleGeometry(0.165, 14),
-        new THREE.MeshBasicMaterial({ color: 0xfff8d8 })
+        new THREE.MeshStandardMaterial({ color: 0xd8d4c4, roughness: 0.2, metalness: 0.3 }) /* r14: unlit lens */
       );
       lens.position.set(hx, 1.48, -4.86);
       lens.rotation.y = Math.PI;
@@ -1275,7 +1326,7 @@ export class HouseTank {
     }
 
     // Amber polar clearance marker lamps along front brow
-    const amberMat = new THREE.MeshBasicMaterial({ color: 0xffb020 });
+    const amberMat = new THREE.MeshStandardMaterial({ color: 0xb87a18, roughness: 0.4 }); // r14: no glow
     for (const ax of [-1.45, -0.5, 0.5, 1.45]) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.08), amberMat);
       m.position.set(ax, 3.28, -4.58);
@@ -1307,7 +1358,7 @@ export class HouseTank {
     const optics = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.34), darkMetal);
     optics.position.set(0.42, 0.38, -0.25);
     this.turretYawGroup.add(optics);
-    const opticsLens = new THREE.Mesh(new THREE.CircleGeometry(0.08, 10), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    const opticsLens = new THREE.Mesh(new THREE.CircleGeometry(0.08, 10), new THREE.MeshStandardMaterial({ color: 0x2a6f8f, roughness: 0.2 }));
     opticsLens.position.set(0.42, 0.38, -0.43);
     opticsLens.rotation.y = Math.PI;
     this.turretYawGroup.add(opticsLens);

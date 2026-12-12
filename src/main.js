@@ -152,7 +152,8 @@ function updateOcean(dt) {
     camPos: tp,
     lampA: _ocLampA,
     lampB: _ocLampB,
-    lamp: 0.35 + (1 - day) * 1.4,
+    lamp: 0, // r13/r14 owner: no outside lights, so no lamp glints on the water
+    hullCut: lastInsideFlag ? 1 : 0, // r14: no sea surface inside the cabin
   });
   // over open water the storm sky replaces the procedural sky's sun disc and cloud decks
   if (ocean.visible > 0.5) {
@@ -1375,6 +1376,8 @@ function animate(now) {
     tank.setInsideMode(isInsideNow);
     interior.setInsideMode(isInsideNow);
   }
+  world.interiorLampLevel = interior.getLampLevel(); // r14: cabin lamps decide indoor brightness
+  pipeline.interiorLampLevel = world.interiorLampLevel;
 
   if (!paused) {
     const tempC = weather.getTemperatureC(world.activeTheme, state.dayFraction);

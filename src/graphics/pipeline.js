@@ -436,7 +436,8 @@ export class GraphicsPipeline {
     // r13 (owner): outside is dimmer overall and properly dark at night (the room-style reflection fill
     // used to stay at full strength all night)
     const dayF = THREE.MathUtils.clamp((sunElev + 0.18) / 0.55, 0, 1);
-    const targetEnv = isInside ? preset.envIntensity * 0.36 : preset.envIntensity * (0.38 + 0.32 * dayF);
+    const lampLvl = this.interiorLampLevel == null ? 1 : this.interiorLampLevel; // r14: lamps off = very dim cabin
+    const targetEnv = isInside ? preset.envIntensity * (0.1 + 0.26 * lampLvl) : preset.envIntensity * (0.38 + 0.32 * dayF);
     this.scene.environmentIntensity += (targetEnv - this.scene.environmentIntensity) * Math.min(1, dt * 4.0);
 
     // Exposure adaptation (prevent polar snow overexposure, cozy dim interior so daylight windows read brighter)

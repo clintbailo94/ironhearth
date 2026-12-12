@@ -90,6 +90,7 @@ const FRAG = /* glsl */ `
   uniform vec3 uTank;
   uniform vec2 uTankFwd;
   uniform float uTankSpeed;
+  uniform float uHullCut;
   uniform float uFlash;
   uniform vec3 uFogColor;
   uniform float uFogDensity;
@@ -110,6 +111,14 @@ const FRAG = /* glsl */ `
   }
 
   void main() {
+    // r14 (owner): in a big storm the waves rose through the cabin floor. While the player is inside,
+    // drop any sea surface inside the hull footprint (main body + narrower rear bump box).
+    if (uHullCut > 0.5) {
+      vec2 hr = vWorld.xz - uTank.xz;
+      float hAlong = dot(hr, uTankFwd);
+      float hSide = abs(hr.x * uTankFwd.y - hr.y * uTankFwd.x);
+      if ((hSide < 1.47 && hAlong > -4.5 && hAlong < 4.9) || (hSide < 1.02 && hAlong > -5.85 && hAlong < -4.4)) discard;
+    }
     vec3 N = normalize(vNormal);
     vec2 uv1 = vWorld.xz * 0.045 + uTime * vec2(0.021, 0.014);
     vec2 uv2 = vWorld.xz * 0.013 - uTime * vec2(0.011, 0.019);
@@ -246,6 +255,7 @@ export class Ocean {
       uLamp: { value: 0 },
       uTank: { value: new THREE.Vector3() },
       uTankFwd: { value: new THREE.Vector2(0, -1) },
+      uHullCut: { value: 0 },
       uTankSpeed: { value: 0 },
       uFlash: { value: 0 },
       uFogColor: { value: new THREE.Color(0x203040) },
@@ -367,6 +377,7 @@ export class Ocean {
     u.uTank.value.copy(o.tankPos);
     u.uTankFwd.value.set(o.tankFwd.x, o.tankFwd.z).normalize();
     u.uTankSpeed.value = Math.min(1, o.tankSpeed / 3.6);
+    u.uHullCut.value = o.hullCut || 0;
     u.uLampA.value.copy(o.lampA);
     u.uLampB.value.copy(o.lampB);
     u.uLamp.value = o.lamp;

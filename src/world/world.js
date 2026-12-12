@@ -1608,9 +1608,13 @@ export class WorldSystem {
     );
     this.sun.target.position.copy(tankPos);
     this.sun.color.copy(pal.sunColor);
-    this.sun.intensity = (0.22 + dayFactor * 1.26) * (skyParams.sunMult || 1.0) + flash * 2.8; // r13: dimmer, dark nights
+    // r14 (owner): inside the cabin, outside light is cut right down and the room's own lamps
+    // decide how bright it is (lamps off = very dim).
+    const lampLvl = this.interiorLampLevel == null ? 1 : this.interiorLampLevel;
+    const inMul = this.isInside ? 0.4 + 0.6 * lampLvl : 1;
+    this.sun.intensity = ((0.22 + dayFactor * 1.26) * (skyParams.sunMult || 1.0) + flash * 2.8) * inMul; // r13: dimmer, dark nights
 
-    this.ambient.intensity = 0.32 + dayFactor * 0.38 + flash * 0.75; // r13: dimmer, dark nights
+    this.ambient.intensity = (0.32 + dayFactor * 0.38 + flash * 0.75) * inMul; // r13: dimmer, dark nights
     this.ambient.color.copy(skyColor);
     this.ambient.groundColor.setHex(pal.groundHemi || 0x34495e);
 
