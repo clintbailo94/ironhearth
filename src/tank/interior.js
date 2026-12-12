@@ -3340,7 +3340,7 @@ export class TankInterior {
       }
       const lvl = near ? nearOn / near : 0;
       this._lampLevel = this._lampLevel == null ? lvl : this._lampLevel + (lvl - this._lampLevel) * Math.min(1, dt * 6);
-      if (this.interiorBounce) this.interiorBounce.intensity = 0.22 * (0.3 + 0.7 * this._lampLevel);
+      if (this.interiorBounce) this.interiorBounce.intensity = 0.22 * (0.6 + 0.4 * this._lampLevel);
       if (this._moteUniforms && this.dustMotes && this.dustMotes.visible) {
         this._moteUniforms.uTime.value = t;
       }
