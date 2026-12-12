@@ -1456,8 +1456,9 @@ export class WorldSystem {
     this.activeTheme = this.getThemeAtS(tankS);
 
     const centerIdx = Math.floor(tankS / this.chunkLength);
-    const minIdx = centerIdx - (this.quality === 'low' ? 1 : 2);
-    const maxIdx = centerIdx + (this.quality === 'low' ? 2 : this.quality === 'medium' ? 3 : 4);
+    // r13 (owner): shorter draw distance -> fewer chunks generated around the tank
+    const minIdx = centerIdx - 1;
+    const maxIdx = centerIdx + (this.quality === 'low' ? 1 : this.quality === 'ultra' ? 3 : 2);
 
     // Spread chunk generation across frames (max 1 per frame after initial 2) to avoid hitches
     let createdThisFrame = 0;
@@ -1468,6 +1469,7 @@ export class WorldSystem {
       if (idx < minIdx || idx > maxIdx) continue;
       if (!this.chunks.has(idx) && createdThisFrame < maxCreate) {
         this.chunks.set(idx, this._createChunk(idx));
+        this.chunkGen = (this.chunkGen || 0) + 1; // r13: lets main prewarm shaders for new chunks
         createdThisFrame++;
       }
     }
@@ -1582,7 +1584,7 @@ export class WorldSystem {
     }
     // Animate layered cloud decks + lightning-lit clouds!
     if (this.cloudLayers) {
-      const cloudBright = 0.28 + dayFactor * 0.72 + flash * 1.35;
+      const cloudBright = 0.12 + dayFactor * 0.78 + flash * 1.35;
       this._tmpColor3.setHex(0xeef6ff);
       for (const cl of this.cloudLayers) {
         cl.tex.offset.x = (cl.tex.offset.x + dt * cl.speed * (0.5 + (weather.gustStrength || 0.3))) % 1;
@@ -1596,7 +1598,8 @@ export class WorldSystem {
 
     this.scene.background.copy(skyColor);
     this.fog.color.copy(fogColor);
-    this.fog.density = (skyParams.fogDensity || wProf.fogDensity) * (0.85 + (1 - dayFactor) * 0.25);
+    // r13: a minimum haze hides the nearer edge of the (shorter) generated world
+    this.fog.density = Math.max(0.009, (skyParams.fogDensity || wProf.fogDensity) * (0.85 + (1 - dayFactor) * 0.25));
 
     this.sun.position.set(
       tankPos.x + sunHoriz * 36,
@@ -1605,9 +1608,9 @@ export class WorldSystem {
     );
     this.sun.target.position.copy(tankPos);
     this.sun.color.copy(pal.sunColor);
-    this.sun.intensity = (0.28 + dayFactor * 1.85) * (skyParams.sunMult || 1.0) + flash * 2.8;
+    this.sun.intensity = (0.22 + dayFactor * 1.26) * (skyParams.sunMult || 1.0) + flash * 2.8; // r13: dimmer, dark nights
 
-    this.ambient.intensity = 0.42 + dayFactor * 0.72 + flash * 0.75;
+    this.ambient.intensity = 0.32 + dayFactor * 0.38 + flash * 0.75; // r13: dimmer, dark nights
     this.ambient.color.copy(skyColor);
     this.ambient.groundColor.setHex(pal.groundHemi || 0x34495e);
 

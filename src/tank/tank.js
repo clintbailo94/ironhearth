@@ -1013,7 +1013,7 @@ export class HouseTank {
     }
 
     // EXTRA WHIP ANTENNAS (antenna arrays across roof)
-    for (const [ax, az, ah] of [[-1.55, 3.85, 2.8], [1.55, -2.25, 2.2]]) {
+    for (const [ax, az, ah] of [[-1.55, 3.85, 2.8], [-1.6, -1.62, 2.2]]) {
       const whip = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.022, ah, 6), chromeMat);
       whip.position.set(ax, 5.24 + ah / 2, az);
       this.group.add(whip);
@@ -1021,7 +1021,7 @@ export class HouseTank {
 
     // Roof external stowage locker (front-right roof behind periscope)
     const roofLocker = new THREE.Mesh(makeBevelBox(1.18, 0.42, 0.92, 0.03), trimMat);
-    roofLocker.position.set(1.05, 5.44, -2.55);
+    roofLocker.position.set(1.05, 5.44, -2.08);
     roofLocker.castShadow = true;
     this.group.add(roofLocker);
 
@@ -1063,6 +1063,13 @@ export class HouseTank {
         const fp = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.65, 8), trimMat);
         fp.position.set(sx * 1.0, 5.52, -1.42);
         this.group.add(fp);
+      }
+      // r13: turret moved forward, so the front rail is now continuous
+      for (const ry of [railYTop, railYMid]) {
+        const mid = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 2.0, 8), trimMat);
+        mid.rotation.z = Math.PI / 2;
+        mid.position.set(0, ry, -1.42);
+        this.group.add(mid);
       }
       // Rear transverse rail
       for (const ry of [railYTop, railYMid]) {
@@ -1253,6 +1260,7 @@ export class HouseTank {
       const beamMesh = new THREE.Mesh(hlBeamGeo, beamMat);
       beamMesh.position.set(hx, 1.48, -4.88);
       this.group.add(beamMesh);
+      beamMesh.visible = false;
       this.headlightBeams.push(beamMesh);
 
       const spot = new THREE.SpotLight(0xffe9b5, 6.0, 72, Math.PI * 0.28, 0.5, 1.15);
@@ -1262,6 +1270,7 @@ export class HouseTank {
       this.group.add(target);
       spot.target = target;
       this.group.add(spot);
+      spot.visible = false; // r13: headlights are permanently off (owner: no external light sources)
       this.headlights.push(spot);
     }
 
@@ -1276,12 +1285,18 @@ export class HouseTank {
     // =========================================================================
     // 4. ROOF TURRET (bevelled cupola + twin autocannon + muzzle brakes)
     // =========================================================================
-    const turretRing = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.94, 0.28, 16), trimMat);
-    turretRing.position.set(0, 5.36, -0.75);
+    // r13 (owner): gun moved to the front-right of the roof on a raised mount so nothing blocks its view
+    const TUR_X = 0.95, TUR_Z = -3.0, TUR_Y = 6.36;
+    const turretPedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.42, TUR_Y - 5.25 - 0.2, 14), trimMat);
+    turretPedestal.position.set(TUR_X, (5.25 + TUR_Y - 0.2) / 2, TUR_Z);
+    turretPedestal.castShadow = true;
+    this.group.add(turretPedestal);
+    const turretRing = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.66, 0.2, 16), trimMat);
+    turretRing.position.set(TUR_X, TUR_Y - 0.22, TUR_Z);
     this.group.add(turretRing);
 
     this.turretYawGroup = new THREE.Group();
-    this.turretYawGroup.position.set(0, 5.56, -0.75);
+    this.turretYawGroup.position.set(TUR_X, TUR_Y, TUR_Z);
     this.group.add(this.turretYawGroup);
 
     const turretHead = new THREE.Mesh(makeBevelBox(1.22, 0.62, 1.38, 0.08), hullMat);
@@ -1669,16 +1684,17 @@ export class HouseTank {
     // Headlights & volumetric beams stronger at dusk/night or heavy fog/blizzard/storm
     const sunElev = Math.sin((dayFraction - 0.25) * Math.PI * 2);
     const lowVis = weather.current === 'blizzard' || weather.current === 'fog' || weather.current === 'sandstorm' || weather.current === 'thunderstorm';
-    const hlActive = sunElev < 0.15 || lowVis;
+    const hlActive = false && (sunElev < 0.15 || lowVis); // r13 owner: no external light sources (headlights off)
     const hlIntensity = hlActive ? 3.5 : 0;
     for (const hl of this.headlights) {
       hl.visible = hlActive;
       hl.intensity = hlIntensity;
     }
     if (this.headlightBeams) {
-      const beamOp = (sunElev < 0.08 ? 0.05 : lowVis ? 0.035 : 0.0) * (1 - this._floatBlend);
+      const beamOp = 0; // r13 owner: no headlight beams
       for (const bm of this.headlightBeams) {
         bm.material.opacity = beamOp;
+        bm.visible = false;
       }
     }
 

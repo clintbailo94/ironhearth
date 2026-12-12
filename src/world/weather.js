@@ -1467,7 +1467,7 @@ export class WeatherSystem {
     this.streakLines.visible = showStreaks && this.streakActive > 0;
 
     this.rainSheetsGroup.visible = !!p.hasRainSheets && !isEye && !isAftermath && this.qualityScale >= 0.4;
-    this.splashMesh.visible = showStreaks && !this.isInside && this.qualityScale > 0.4;
+    this.splashMesh.visible = false; // r13 owner: no raindrop splash rings on the ground
     this.splashMat.color.setHex(this.current === 'acid_rain' ? 0x9dff85 : 0xd0ecff);
 
     // Flying debris LOD
@@ -1954,7 +1954,7 @@ export class WeatherSystem {
     }
 
     // Reflective puddles on ground when wet (culled when player is inside!)
-    const showPuddles = !this.isInside && this.wetness > 0.3 && this.qualityScale >= 0.5 && theme !== 'flooded';
+    const showPuddles = false && !this.isInside && this.wetness > 0.3 /* r13 owner: no puddles */ && this.qualityScale >= 0.5 && theme !== 'flooded';
     this.puddleMesh.visible = showPuddles;
     if (showPuddles) {
       this.puddleMat.opacity = Math.min(0.68, (this.wetness - 0.25) * 0.85);

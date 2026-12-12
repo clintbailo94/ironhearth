@@ -229,8 +229,21 @@ export class TankInterior {
     for (const [w, d, ox, oz] of [[0.78, 0.1, 0, -0.34], [0.78, 0.1, 0, 0.34], [0.1, 0.78, -0.34, 0], [0.1, 0.78, 0.34, 0]]) {
       add(new THREE.BoxGeometry(w, 0.16, d), steel, hx + ox, R + 0.08, hz + oz);
     }
-    add(new THREE.PlaneGeometry(0.6, 0.6), new THREE.MeshBasicMaterial({ color: 0x0c0d0f }), hx, R + 0.02, hz, -Math.PI / 2);
-    add(new THREE.BoxGeometry(0.74, 0.05, 0.74), steel, hx, R + 0.5, hz + 0.39 + 0.02, -1.45, 0, 0);
+    // r13: the lid is shut while the player is inside / outside; it only props open while they are up on the roof
+    const hatchOpen = new THREE.Group();
+    hatchOpen.userData.noMerge = true;
+    hatchOpen.visible = false;
+    sh.add(hatchOpen);
+    add(new THREE.PlaneGeometry(0.6, 0.6), new THREE.MeshBasicMaterial({ color: 0x0c0d0f }), hx, R + 0.02, hz, -Math.PI / 2, 0, 0, hatchOpen);
+    add(new THREE.BoxGeometry(0.74, 0.05, 0.74), steel, hx, R + 0.5, hz + 0.39 + 0.02, -1.45, 0, 0, hatchOpen);
+    const hatchClosed = new THREE.Group();
+    hatchClosed.userData.noMerge = true;
+    sh.add(hatchClosed);
+    add(new THREE.BoxGeometry(0.76, 0.05, 0.76), steel, hx, R + 0.185, hz, 0, 0, 0, hatchClosed);
+    add(new THREE.BoxGeometry(0.26, 0.035, 0.05), yellow, hx, R + 0.23, hz - 0.2, 0, 0, 0, hatchClosed);
+    for (const ox of [-0.25, 0.25]) add(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8), steel, hx + ox, R + 0.19, hz + 0.39, 0, 0, Math.PI / 2, hatchClosed);
+    this.roofHatchOpen = hatchOpen;
+    this.roofHatchClosed = hatchClosed;
     this.interactables.push({
       id: 'roof_hatch_down', type: 'ladder', pos: new THREE.Vector3(hx, R + 0.6, hz), radius: 1.5,
       data: { dir: 'fromRoof' }, labelFn: () => 'E: Climb down the hatch',
@@ -344,7 +357,7 @@ export class TankInterior {
     string(1.76, 4.28, 1.76, 2.85);
 
     // Roof colliders for the turret ring, solar array base and rain funnel
-    this._addCollider(-0.94, 0.94, R, R + 1.2, -1.69, 0.19, 'roof_turret');
+    // r13: the turret moved to the front-right roof (off the deck); its old spot is open deck now
     this._addCollider(-0.31, 1.11, R, R + 0.4, 0.86, 3.04, 'roof_solar');
     this._addCollider(-1.59, -0.97, R, R + 1.6, 2.22, 3.68, 'roof_exhaust');
     this._addCollider(1.2, 1.58, R, R + 1.0, 3.45, 3.85, 'roof_mast');
@@ -550,6 +563,13 @@ export class TankInterior {
       add(new THREE.CylinderGeometry(0.018, 0.018, 0.14, 6), bone, 0.9, L + 0.02, 0.15, 0, 0, Math.PI / 2);
       for (const s of [-1, 1]) for (const k of [-1, 1]) add(new THREE.SphereGeometry(0.022, 6, 5), bone, 0.9 + s * 0.075, L + 0.022, 0.15 + k * 0.018);
     }
+  }
+
+  // r13: roof hatch shut unless the player is up on the roof deck
+  setRoofHatchOpen(open) {
+    if (!this.roofHatchOpen || this.roofHatchOpen.visible === !!open) return;
+    this.roofHatchOpen.visible = !!open;
+    this.roofHatchClosed.visible = !open;
   }
 
   // Slimmer tank (owner request): scale the interior on X and keep collisions/interactions in step.

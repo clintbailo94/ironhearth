@@ -410,12 +410,12 @@ export class GraphicsPipeline {
 
     // Night aurora & lights get a touch more bloom; bright polar snow & white interior surfaces stay crisp!
     const sunElev = Math.sin((dayFraction - 0.25) * Math.PI * 2);
-    const nightBoost = THREE.MathUtils.clamp(-sunElev * 1.4, 0, 1) * 0.14;
+    const nightBoost = THREE.MathUtils.clamp(-sunElev * 1.4, 0, 1) * 0.03; // r13: no glowy night
     const flashBoost = Math.min(0.22, lightningFlash * 0.14 + muzzleIntensity * 0.03);
 
     this.bloomPass.strength = this._curBloom + nightBoost + flashBoost;
     const isBrightDaySnow = !isInside && theme === 'polar' && sunElev > 0.05;
-    this.bloomPass.threshold = isBrightDaySnow ? 2.2 : isInside ? 1.75 : sunElev < 0.05 ? 0.92 : 1.55;
+    this.bloomPass.threshold = isBrightDaySnow ? 2.2 : isInside ? 1.75 : sunElev < 0.05 ? 1.4 : 1.6;
 
     // Update grade uniforms
     const u = this.gradePass.uniforms;
@@ -433,11 +433,14 @@ export class GraphicsPipeline {
 
     // Lower environment ambient fill & exposure inside so cabin reads as a cozy dim dusk interior (~40% dimmer)
     const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.medium;
-    const targetEnv = isInside ? preset.envIntensity * 0.36 : preset.envIntensity;
+    // r13 (owner): outside is dimmer overall and properly dark at night (the room-style reflection fill
+    // used to stay at full strength all night)
+    const dayF = THREE.MathUtils.clamp((sunElev + 0.18) / 0.55, 0, 1);
+    const targetEnv = isInside ? preset.envIntensity * 0.36 : preset.envIntensity * (0.38 + 0.32 * dayF);
     this.scene.environmentIntensity += (targetEnv - this.scene.environmentIntensity) * Math.min(1, dt * 4.0);
 
     // Exposure adaptation (prevent polar snow overexposure, cozy dim interior so daylight windows read brighter)
-    const targetExp = isInside ? 0.42 : isBrightDaySnow ? 0.45 : 0.49 + Math.max(0, -sunElev) * 0.04; // owner 12 Dec (r9): dimmer again overall
+    const targetExp = isInside ? 0.42 : isBrightDaySnow ? 0.4 : 0.43; // r13 owner: dimmer outside, no night brightening
     this.renderer.toneMappingExposure += (targetExp - this.renderer.toneMappingExposure) * Math.min(1, dt * 3.0);
   }
 

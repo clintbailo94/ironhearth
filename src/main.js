@@ -24,11 +24,25 @@ import { WorldPanel } from './ui/worldpanel.js';
 
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+// r13: fewer chunks are pre-built now, so a chunk can bring the first use of a
+// shader variant mid-drive (~200 ms stall). Compile in the background as soon
+// as a chunk is created (it is built ahead of the tank, before it is seen).
+let _prewarmGen = -1;
+let _prewarmBusy = false;
+function prewarmNewChunks() {
+  if (_prewarmBusy || typeof world === 'undefined' || !world) return;
+  const g = world.chunkGen || 0;
+  if (g === _prewarmGen) return;
+  _prewarmGen = g;
+  _prewarmBusy = true;
+  const done = () => { _prewarmBusy = false; };
+  try { renderer.compileAsync(scene, camera).then(done, done); } catch (e) { done(); }
+}
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 340);
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 280); // r13: shorter draw distance (sky dome r=250 must stay inside)
 const pipeline = new GraphicsPipeline(renderer, scene, camera);
 
 const _ua = navigator.userAgent || '';
@@ -1334,6 +1348,7 @@ function animate(now) {
     // Live scenic polar blizzard driving preview behind the setup modal!
     tank.update(rawDt, world.activeTheme, weather, state.dayFraction);
     world.update(rawDt, tank.group.position, tank.s, state.dayFraction, weather, false);
+    prewarmNewChunks();
     weather.update(rawDt, tank.group.position, world.activeTheme);
     // Scenic external chase camera orbiting slowly around the red snow-cruiser
     const t = now * 0.00018;
@@ -1395,6 +1410,7 @@ function animate(now) {
     }
     tank.update(simDt, world.activeTheme, weather, state.dayFraction);
     world.update(simDt, tank.group.position, tank.s, state.dayFraction, weather, false);
+    prewarmNewChunks();
     updateOcean(simDt);
     state.activeTerrain = world.activeTheme;
     const t1 = performance.now();
@@ -1466,6 +1482,7 @@ function animate(now) {
     const t3 = performance.now();
 
     player.update(rawDt, world.activeTheme, statusOpen || helpOpen, weather);
+    interior.setRoofHatchOpen(player.isOnRoof());
     dog.update(simDt, player, tank, zombies.zombies, state, world.activeTheme, addLog, weather);
     zombies.update(simDt, tank, interior, player, state, world.activeTheme, weather, state.dayFraction, addLog);
 
