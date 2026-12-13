@@ -1,7 +1,7 @@
-import { BODY_SCALE_X } from './dims.js';
+import { BODY_SCALE_X } from './dims.js?v=20261213151605';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js';
-import { SEA_LEVEL } from '../world/ocean.js';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261213151605';
+import { SEA_LEVEL } from '../world/ocean.js?v=20261213151605';
 
 // Soft round puff texture for steam / smoke / spray sprites (no hard-edged floating blobs)
 let _puffTex = null;

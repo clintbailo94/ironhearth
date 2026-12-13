@@ -4,7 +4,7 @@
 //
 // Map coordinates: x = metres east, y = metres south (0,0 = north-west corner, like a canvas).
 
-import { fbm2D, hash2 } from './noise.js';
+import { fbm2D, hash2 } from './noise.js?v=20261213151605';
 
 export const MAP_W = 48000;
 export const MAP_H = 36000;

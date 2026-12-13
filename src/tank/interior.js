@@ -1,7 +1,7 @@
-import { BODY_SCALE_X } from './dims.js';
+import { BODY_SCALE_X } from './dims.js?v=20261213151605';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261213151605';
 
 const CROP_NAMES = ['Potatoes & Greens', 'Beans & Herbs'];
 export const LOWER_FLOOR_Y = 1.00;
