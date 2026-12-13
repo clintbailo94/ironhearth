@@ -1,26 +1,26 @@
 import * as THREE from 'three';
-import { createTextureLibrary } from './textures.js?v=20261213151605';
-import { GraphicsPipeline } from './graphics/pipeline.js?v=20261213151605';
-import { SoundEngine } from './audio/sound.js?v=20261213151605';
-import { Route } from './world/route.js?v=20261213151605';
-import { WorldSystem } from './world/world.js?v=20261213151605';
-import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js?v=20261213151605';
-import { POIManager } from './world/poi.js?v=20261213151605';
-import { HouseTank } from './tank/tank.js?v=20261213151605';
-import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js?v=20261213151605';
-import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js?v=20261213151605';
-import { BODY_SCALE_X } from './tank/dims.js?v=20261213151605';
-import { DogCompanion } from './dog/dog.js?v=20261213151605';
-import { createInitialGameState, SurvivalSystem } from './systems/needs.js?v=20261213151605';
-import { EventSystem } from './systems/events.js?v=20261213151605';
-import { ZombieSystem } from './zombies/zombies.js?v=20261213151605';
-import { GameHUD } from './ui/hud.js?v=20261213151605';
-import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js?v=20261213151605';
-import { CloudSave } from './save/cloud.js?v=20261213151605';
-import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js?v=20261213151605';
-import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js?v=20261213151605';
-import { Ocean } from './world/ocean.js?v=20261213151605';
-import { WorldPanel } from './ui/worldpanel.js?v=20261213151605';
+import { createTextureLibrary } from './textures.js?v=20261213230418';
+import { GraphicsPipeline } from './graphics/pipeline.js?v=20261213230418';
+import { SoundEngine } from './audio/sound.js?v=20261213230418';
+import { Route } from './world/route.js?v=20261213230418';
+import { WorldSystem } from './world/world.js?v=20261213230418';
+import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js?v=20261213230418';
+import { POIManager } from './world/poi.js?v=20261213230418';
+import { HouseTank } from './tank/tank.js?v=20261213230418';
+import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js?v=20261213230418';
+import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js?v=20261213230418';
+import { BODY_SCALE_X } from './tank/dims.js?v=20261213230418';
+import { DogCompanion } from './dog/dog.js?v=20261213230418';
+import { createInitialGameState, SurvivalSystem } from './systems/needs.js?v=20261213230418';
+import { EventSystem } from './systems/events.js?v=20261213230418';
+import { ZombieSystem } from './zombies/zombies.js?v=20261213230418';
+import { GameHUD } from './ui/hud.js?v=20261213230418';
+import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js?v=20261213230418';
+import { CloudSave } from './save/cloud.js?v=20261213230418';
+import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js?v=20261213230418';
+import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js?v=20261213230418';
+import { Ocean } from './world/ocean.js?v=20261213230418';
+import { WorldPanel } from './ui/worldpanel.js?v=20261213230418';
 
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -272,7 +272,9 @@ function applyNewConfig(cfg, savedPayload = null) {
       ? savedPayload.weatherCurrent
       : weather.mode === 'dynamic'
       ? pickDynamicWeatherForTerrain(initTheme)
-      : weather.mode
+      : weather.mode,
+    null,
+    { instant: true }
   );
   weather.syncSnowForTheme(initTheme);
 
@@ -415,7 +417,20 @@ function handleInteract() {
     const pose = (it.data && it.data.pose) || 'lounge';
     player.startRest(pose);
     sound.playUI();
-    addLog(pose === 'roofChair' ? 'Settled into the deck chair on the roof. Press E or W A S D to stand up.' : 'Settled into the upper-deck window seat. Press E or W A S D to stand up.', 'info');
+    addLog(
+      pose === 'roofChair'
+        ? 'Settled into the deck chair on the roof. Press E or W A S D to stand up.'
+        : pose === 'roofLounger'
+        ? 'Stretched out on the sun lounger on the roof. Press E or W A S D to stand up.'
+        : 'Settled into the upper-deck window seat. Press E or W A S D to stand up.',
+      'info'
+    );
+    return;
+  }
+  if (it.type === 'roof_bbq') {
+    const lit = interior.toggleBBQ();
+    sound.playUI();
+    addLog(lit ? 'Lit the roof BBQ — warm coals glowing.' : 'Put out the roof BBQ.', 'info');
     return;
   }
   if (it.type === 'roof_side_up') {
@@ -494,6 +509,12 @@ function handleInteract() {
   }
   if (it.type === 'radio_tune') {
     events.tuneRadio(state, poiManager.getNextPOI(tank.s));
+    return;
+  }
+  if (it.type === 'cab_radio') {
+    const on = interior.toggleCabRadio();
+    sound.playUI();
+    addLog(on ? 'Vintage dashboard radio switched ON.' : 'Vintage dashboard radio switched OFF.', 'info');
     return;
   }
   if (it.type === 'read_book') {
@@ -854,8 +875,12 @@ const worldPanel = new WorldPanel({
       weather.warningSent = false;
       weather.pendingExtreme = null;
     }
-    weather.setWeather(type === 'dynamic' ? pickDynamicWeatherForTerrain(world.activeTheme) : type, type === 'dynamic' ? null : 'peak');
-    if (type === 'hurricane') weather.setExtremePhase?.('peak', weather.configuredHurricaneCat);
+    weather.setWeather(
+      type === 'dynamic' ? pickDynamicWeatherForTerrain(world.activeTheme, weather.current) : type,
+      type === 'dynamic' ? null : 'peak',
+      { duration: 5 }
+    );
+    if (type === 'hurricane') weather.setExtremePhase?.('peak', weather.configuredHurricaneCat, { duration: 5 });
     addLog(`Weather changed: ${type === 'dynamic' ? 'dynamic (follows the land)' : type.replace(/_/g, ' ')}.`, 'info');
   },
   setTime: (frac) => {
@@ -1178,6 +1203,7 @@ window.__IRONHEARTH__ = {
   },
   clearZombies: () => zombies.reset(),
   _worldPanel: () => worldPanel,
+  _weather: () => weather,
   _cloud: () => cloud,
   relocateTo: (name) => { const c = earth.findCity(name); return c ? relocateTo(c.id) : 'no city'; },
   setDayTime: (dayFraction, weatherType = null) => {
@@ -1537,6 +1563,7 @@ function animate(now) {
       _camUp.set(0, 1, 0).applyQuaternion(_camQuat);
       sound.updateSpatialListener(_camPos, _camFwd, _camUp, tank.group.position);
       const audioLoc = interior.getAudioLocationInfo(player, weather, world.activeTheme);
+      audioLoc.weatherBlend = weather.getTransitionState ? weather.getTransitionState() : null;
       sound.shutterMuffle = !!interior.shuttersClosed;
       sound.updateAmbient(tank.speed / 4.4704, weather.current, weather.gustStrength, player.mode === 'outside', audioLoc);
     }

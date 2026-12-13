@@ -2,8 +2,8 @@
 // place picking and "Drive here" destinations. Renders the WorldMap regions as detailed tiles
 // (city blocks, farm fields, forest canopy, dunes, lava cracks…) so the map shows what the land looks like.
 
-import { MAP_W, MAP_H, REGION_COLOURS, REGION_LABELS } from '../world/worldmap.js?v=20261213151605';
-import { fbm2D, noise2D, hash2 } from '../world/noise.js?v=20261213151605';
+import { MAP_W, MAP_H, REGION_COLOURS, REGION_LABELS } from '../world/worldmap.js?v=20261213230418';
+import { fbm2D, noise2D, hash2 } from '../world/noise.js?v=20261213230418';
 
 const TILE = 128;
 const LEVELS = [2.5, 5, 10, 20, 40];

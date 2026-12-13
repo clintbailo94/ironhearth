@@ -1,7 +1,7 @@
-import { BODY_SCALE_X } from './dims.js?v=20261213151605';
+import { BODY_SCALE_X } from './dims.js?v=20261213230418';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261213151605';
-import { SEA_LEVEL } from '../world/ocean.js?v=20261213151605';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261213230418';
+import { SEA_LEVEL } from '../world/ocean.js?v=20261213230418';
 
 // Soft round puff texture for steam / smoke / spray sprites (no hard-edged floating blobs)
 let _puffTex = null;
@@ -24,7 +24,7 @@ function getPuffTexture() {
   _puffTex.colorSpace = THREE.SRGBColorSpace;
   return _puffTex;
 }
-function makePuffSprite(color, baseSize, opacity = 0) {
+export function makePuffSprite(color, baseSize, opacity = 0) {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({
     map: getPuffTexture(), color, transparent: true, opacity, depthWrite: false,
   }));
@@ -175,6 +175,7 @@ export class HouseTank {
     this.group.add(this.body);
     this._buildTrackMarks();
     this._buildFloatTubes();
+    this._buildSeaPropeller();
   }
 
   // r12/r19: inflatable buoyancy tubes (rubber-boat style) that blow up around the hull when afloat
@@ -226,6 +227,96 @@ export class HouseTank {
     this._tubeInflate = 0;
   }
 
+  // r20: small retractable marine propeller at the rear lower hull (centred);
+  // slides out from an armoured housing only when afloat and spins with tank speed.
+  _buildSeaPropeller() {
+    const root = new THREE.Group();
+    root.position.set(0, 0.56, 5.38);
+
+    const housingMat = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.62, metalness: 0.66 });
+    const shaftMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.88 });
+    const bronzeMat = new THREE.MeshStandardMaterial({ color: 0xb8863b, roughness: 0.32, metalness: 0.82 });
+    const recessMat = new THREE.MeshStandardMaterial({ color: 0x0b0e12, roughness: 0.9, metalness: 0.1 });
+
+    // Small armoured housing tucked under the rear bump box
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.34, 0.56), housingMat);
+    housing.castShadow = true;
+    root.add(housing);
+
+    // Dark recess face at the rear of the housing
+    const recess = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.26), recessMat);
+    recess.position.set(0, 0, 0.281);
+    root.add(recess);
+
+    // Hinged rear hatch flap (closed on land, swings upward when afloat)
+    const hatchPivot = new THREE.Group();
+    hatchPivot.position.set(0, 0.15, 0.285);
+    const hatchDoor = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.30, 0.03), housingMat);
+    hatchDoor.position.set(0, -0.15, 0.015);
+    hatchPivot.add(hatchDoor);
+    root.add(hatchPivot);
+
+    // Sliding propeller assembly (hidden completely inside housing when retracted on land)
+    const slide = new THREE.Group();
+    slide.visible = false;
+    root.add(slide);
+
+    // Short horizontal drive shaft extending rearward (+Z)
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.52, 10), shaftMat);
+    shaft.rotation.x = Math.PI / 2;
+    shaft.position.set(0, 0, 0.08);
+    slide.add(shaft);
+
+    // Support bracket / skeg strut tying shaft to housing
+    const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.20, 0.18), housingMat);
+    bracket.position.set(0, 0.09, 0.18);
+    slide.add(bracket);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.12, 10), housingMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, 0, 0.22);
+    slide.add(collar);
+
+    // Rotating hub + 3 pitched marine blades
+    const spinner = new THREE.Group();
+    spinner.position.set(0, 0, 0.34);
+    slide.add(spinner);
+
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.044, 0.14, 12), bronzeMat);
+    hub.rotation.x = Math.PI / 2;
+    spinner.add(hub);
+    const noseCone = new THREE.Mesh(new THREE.ConeGeometry(0.044, 0.08, 12), bronzeMat);
+    noseCone.rotation.x = Math.PI / 2;
+    noseCone.position.z = 0.10;
+    spinner.add(noseCone);
+
+    // 3 pitched teardrop-shaped blades spaced 120° apart (radius ~0.22 m)
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(0, 0.03);
+    bladeShape.quadraticCurveTo(0.085, 0.09, 0.072, 0.19);
+    bladeShape.quadraticCurveTo(0.02, 0.24, -0.025, 0.20);
+    bladeShape.quadraticCurveTo(-0.06, 0.12, 0, 0.03);
+    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+      depth: 0.014,
+      bevelEnabled: true,
+      bevelThickness: 0.004,
+      bevelSize: 0.004,
+      bevelSegments: 1,
+    });
+    bladeGeo.translate(0, 0, -0.007);
+    for (let i = 0; i < 3; i++) {
+      const arm = new THREE.Group();
+      arm.rotation.z = (i * Math.PI * 2) / 3;
+      const blade = new THREE.Mesh(bladeGeo, bronzeMat);
+      blade.rotation.y = 0.52; // marine blade pitch
+      arm.add(blade);
+      spinner.add(arm);
+    }
+
+    this.group.add(root);
+    this.seaPropeller = { root, hatchPivot, slide, spinner };
+    this._propDeploy = 0;
+  }
+
   _updateRetractables(dt) {
     // Rear stair: folds up + slides in when moving or afloat
     const st = this.rearStair;
@@ -252,6 +343,22 @@ export class HouseTank {
       if (ft.visible) {
         const e = k * k * (3 - 2 * k);
         ft.scale.set(0.8 + 0.2 * e, 0.12 + 0.88 * e, 0.97 + 0.03 * e);
+      }
+    }
+    // r20: sea propeller slides out smoothly (~1 s) when afloat and spins with tank speed
+    const sp = this.seaPropeller;
+    if (sp) {
+      const want = this.floating ? 1 : 0;
+      this._propDeploy += Math.sign(want - this._propDeploy) * Math.min(Math.abs(want - this._propDeploy), dt * 1.0);
+      const k = this._propDeploy;
+      const e = k * k * (3 - 2 * k);
+      sp.hatchPivot.rotation.x = -e * 1.48;
+      sp.slide.visible = k > 0.01;
+      if (sp.slide.visible) {
+        sp.slide.position.set(0, -0.10 * e, 0.50 * e);
+        if (this.speed > 0.02) {
+          sp.spinner.rotation.z += this.speed * dt * 11.5 * e;
+        }
       }
     }
   }
@@ -987,33 +1094,37 @@ export class HouseTank {
       this.group.add(pLens);
     }
 
-    // FOLD-OUT SOLAR PANEL ARRAY (rear-center roof; folds out sideways when stopped!)
+    // FOLD-OUT SOLAR PANEL ARRAY (r20b: mounted on rear bump-box roof; folds out sideways when stopped!)
     {
       const solarMat = new THREE.MeshStandardMaterial({
         map: this.textures.solarPanel,
         roughness: 0.28,
         metalness: 0.55,
       });
-      const solarFrame = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.10, 2.15), trimMat);
-      solarFrame.position.set(0.40, 5.30, 1.95);
+      // Bump roof top is y = 3.25, x = -1.34..1.34, exposed behind rearUpperWall (z = 4.49..5.81)
+      const solarY = 3.29;
+      const solarZ = 5.16;
+      const solarFrame = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.08, 1.12), trimMat);
+      solarFrame.position.set(0, solarY, solarZ);
+      solarFrame.castShadow = true;
       this.group.add(solarFrame);
-      const centerPanel = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.05, 2.02), solarMat);
-      centerPanel.position.set(0.40, 5.36, 1.95);
+      const centerPanel = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.05, 1.02), solarMat);
+      centerPanel.position.set(0, solarY + 0.06, solarZ);
       this.group.add(centerPanel);
 
-      // Left hinged solar wing
+      // Left hinged solar wing (hinged on frame left edge x = -1.18)
       this.solarWingL = new THREE.Group();
-      this.solarWingL.position.set(-0.31, 5.36, 1.95);
-      const wingLMesh = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.05, 1.96), solarMat);
-      wingLMesh.position.set(-0.62, 0, 0);
+      this.solarWingL.position.set(-1.18, solarY + 0.06, solarZ);
+      const wingLMesh = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.05, 0.98), solarMat);
+      wingLMesh.position.set(-0.55, 0, 0);
       this.solarWingL.add(wingLMesh);
       this.group.add(this.solarWingL);
 
-      // Right hinged solar wing
+      // Right hinged solar wing (hinged on frame right edge x = +1.18)
       this.solarWingR = new THREE.Group();
-      this.solarWingR.position.set(1.11, 5.36, 1.95);
-      const wingRMesh = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.05, 1.96), solarMat);
-      wingRMesh.position.set(0.62, 0, 0);
+      this.solarWingR.position.set(1.18, solarY + 0.06, solarZ);
+      const wingRMesh = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.05, 0.98), solarMat);
+      wingRMesh.position.set(0.55, 0, 0);
       this.solarWingR.add(wingRMesh);
       this.group.add(this.solarWingR);
     }
@@ -1199,7 +1310,15 @@ export class HouseTank {
       this.group.add(ring);
       const port = new THREE.Mesh(
         new THREE.CircleGeometry(0.13, 20),
-        new THREE.MeshStandardMaterial({ color: 0x05080c, roughness: 0.05, metalness: 0.72, envMapIntensity: 1.6 }) // r14/r18/r19: no glow, opaque dark privacy tint
+        new THREE.MeshPhysicalMaterial({
+          color: 0x070d14,
+          roughness: 0.06,
+          metalness: 0.12,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04,
+          reflectivity: 1.0,
+          envMapIntensity: 2.2,
+        }) // r20: glossy dark smoked privacy glass matching all other exterior windows
       );
       port.position.set(doorX, 2.72, 5.895);
       this.group.add(port);

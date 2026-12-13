@@ -1,6 +1,6 @@
-import { BODY_SCALE_X } from '../tank/dims.js?v=20261213151605';
+import { BODY_SCALE_X } from '../tank/dims.js?v=20261213230418';
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y } from '../tank/interior.js?v=20261213151605';
+import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from '../tank/interior.js?v=20261213230418';
 
 export class DogCompanion {
   constructor(tankGroup, scene, route, sound, textures = null) {
@@ -201,8 +201,9 @@ export class DogCompanion {
     this.behavior = 'follow';
     this.behaviorTimer = 14;
     this.sound.playDogBark(0, 1.0);
-    if (!this.isOutside && player.mode === 'inside' && player.floorLevel !== 2) {
-      this.targetLocal.set(player.localPos.x, player.floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y, player.localPos.z + 0.5);
+    if (!this.isOutside && player.mode === 'inside') {
+      const fy = player.floorLevel === 2 ? ROOF_Y : player.floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y;
+      this.targetLocal.set(player.localPos.x / BODY_SCALE_X, fy, player.localPos.z + 0.5);
     }
   }
 
@@ -339,15 +340,39 @@ export class DogCompanion {
       this.behaviorTimer -= dt;
       if (this.behaviorTimer <= 0) {
         const roll = Math.random();
-        if (roll < 0.35) {
+        const roofChance = player.mode === 'inside' && player.floorLevel === 2 ? 0.36 : 0.18;
+        if (roll < roofChance) {
+          // r20b: go up to Rusty's roof-deck play patch
+          this.behavior = 'roof_play';
+          this.targetLocal.set(
+            -0.94 + (Math.random() - 0.5) * 0.70,
+            ROOF_Y,
+            -0.72 + (Math.random() - 0.5) * 0.56
+          );
+          this.behaviorTimer = 14 + Math.random() * 12;
+          this._roofHopTimer = 3.2;
+        } else if (roll < roofChance + 0.30) {
           this.behavior = 'sleep';
-          this.targetLocal.set(1.14, LOWER_FLOOR_Y, -0.75);
+          // r20: pick either dog bed (lower bedroom bed or upper-floor bed) — prefer player's floor, else nearest
+          const lowerBed = { x: 1.14, y: LOWER_FLOOR_Y, z: -0.75 };
+          const upperBed = { x: 0.04, y: UPPER_FLOOR_Y, z: -3.88 };
+          let chosenBed = lowerBed;
+          if (player.mode === 'inside' && player.floorLevel === 1) {
+            chosenBed = upperBed;
+          } else if (player.mode === 'inside' && player.floorLevel === 0) {
+            chosenBed = lowerBed;
+          } else {
+            const dLow = Math.hypot(this.localPos.x - lowerBed.x, this.localPos.y - lowerBed.y, this.localPos.z - lowerBed.z);
+            const dUp = Math.hypot(this.localPos.x - upperBed.x, this.localPos.y - upperBed.y, this.localPos.z - upperBed.z);
+            chosenBed = dUp < dLow ? upperBed : lowerBed;
+          }
+          this.targetLocal.set(chosenBed.x, chosenBed.y, chosenBed.z);
           this.behaviorTimer = 14 + Math.random() * 10;
-        } else if (roll < 0.58) {
+        } else if (roll < roofChance + 0.50) {
           this.behavior = 'window';
           this.targetLocal.set(0.25, LOWER_FLOOR_Y, -3.15);
           this.behaviorTimer = 10 + Math.random() * 8;
-        } else if (roll < 0.78) {
+        } else if (roll < roofChance + 0.68) {
           this.behavior = 'conservatory';
           this.targetLocal.set(0.0, UPPER_FLOOR_Y, -2.95);
           this.behaviorTimer = 12 + Math.random() * 10;
@@ -357,19 +382,38 @@ export class DogCompanion {
         }
       }
 
-      if (this.behavior === 'follow' && player.mode === 'inside' && player.floorLevel !== 2) {
-        const fy = player.floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y;
+      if (this.behavior === 'roof_play') {
+        this._roofHopTimer = (this._roofHopTimer || 3.0) - dt;
+        if (this._roofHopTimer <= 0) {
+          this._roofHopTimer = 2.8 + Math.random() * 2.4;
+          this.targetLocal.set(
+            -0.94 + (Math.random() - 0.5) * 0.72,
+            ROOF_Y,
+            -0.72 + (Math.random() - 0.5) * 0.56
+          );
+        }
+      }
+
+      if (this.behavior === 'follow' && player.mode === 'inside') {
+        const fy = player.floorLevel === 2 ? ROOF_Y : player.floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y;
+        const pxUnscaled = player.localPos.x / BODY_SCALE_X;
         this.targetLocal.set(
-          THREE.MathUtils.clamp(player.localPos.x + 0.45, -1.1, 1.1),
+          THREE.MathUtils.clamp(pxUnscaled + 0.45, -1.1, player.floorLevel === 2 ? 0.55 : 1.1),
           fy,
-          THREE.MathUtils.clamp(player.localPos.z + 0.55, -3.3, 3.5)
+          THREE.MathUtils.clamp(player.localPos.z + 0.55, player.floorLevel === 2 ? -1.0 : -3.3, player.floorLevel === 2 ? 2.9 : 3.5)
         );
       }
 
       if (Math.abs(this.targetLocal.y - this.localPos.y) > 0.5) {
+        const toOrFromRoof = this.targetLocal.y > UPPER_FLOOR_Y + 0.5 || this.localPos.y > UPPER_FLOOR_Y + 0.5;
         this.localPos.y = this.targetLocal.y;
-        this.localPos.x = -0.3;
-        this.localPos.z = 1.4;
+        if (toOrFromRoof) {
+          this.localPos.x = this.targetLocal.y > UPPER_FLOOR_Y + 0.5 ? -0.95 : -0.35;
+          this.localPos.z = this.targetLocal.y > UPPER_FLOOR_Y + 0.5 ? 0.55 : 0.95;
+        } else {
+          this.localPos.x = -0.3;
+          this.localPos.z = 1.4;
+        }
       }
 
       const dx = this.targetLocal.x - this.localPos.x;
@@ -389,7 +433,7 @@ export class DogCompanion {
     }
 
     // Animations + gentle breathing
-    const happyWag = (state.dogNeeds.happiness / 100) * 0.55 + (this.behavior === 'alert' ? 0.4 : 0.12);
+    const happyWag = (state.dogNeeds.happiness / 100) * 0.55 + (this.behavior === 'alert' || this.behavior === 'roof_play' ? 0.4 : 0.12);
     this.tailPivot.rotation.y = Math.sin(t * (6 + happyWag * 8)) * happyWag;
     if (this.torsoMesh) {
       const breath = 1.0 + Math.sin(t * 2.4) * 0.028;

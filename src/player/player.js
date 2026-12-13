@@ -1,6 +1,6 @@
-import { BODY_SCALE_X } from '../tank/dims.js?v=20261213151605';
+import { BODY_SCALE_X } from '../tank/dims.js?v=20261213230418';
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from '../tank/interior.js?v=20261213151605';
+import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from '../tank/interior.js?v=20261213230418';
 const floorY_ = (f) => (f === 2 ? ROOF_Y : f === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y);
 
 export const INSIDE_PLAYER_RADIUS = 0.24;
@@ -814,6 +814,7 @@ export class PlayerController {
       lounge: { x: 1.22 * S, z: -3.30, eyeY: UPPER_FLOOR_Y + 1.10, yaw: -2.25, pitch: -0.05, standX: 0.30 * S, standZ: -2.75, floor: 1 },
       lounge2: { x: 1.22 * S, z: -2.20, eyeY: UPPER_FLOOR_Y + 1.10, yaw: -0.90, pitch: -0.05, standX: 0.30 * S, standZ: -2.75, floor: 1 },
       roofChair: { x: 0.05 * S, z: 3.56, eyeY: ROOF_Y + 0.95, yaw: Math.PI, pitch: -0.08, standX: -0.62 * S, standZ: 3.3, floor: 2 },
+      roofLounger: { x: 1.04 * S, z: 1.05, eyeY: ROOF_Y + 0.86, yaw: Math.PI, pitch: 0.12, standX: 0.35 * S, standZ: 1.45, floor: 2 },
     };
     const p = poses[kind];
     if (!p) return false;
@@ -862,11 +863,29 @@ export class PlayerController {
     }
 
     if (this.rest) {
+      // r20: allow reaching the driver-side vintage cab radio while sitting in the driver's seat
+      if (this.rest.kind === 'seat') {
+        const eyeLocal = this._tmpVec1.set(this.localPos.x, this.rest.eyeY, this.localPos.z);
+        this._tmpEuler.set(this.pitch, this.yaw, 0, 'YXZ');
+        const lookLocal = this._tmpVec2.set(0, 0, -1).applyEuler(this._tmpEuler);
+        const toItem = this._tmpVec3;
+        for (const item of this.interior.interactables) {
+          if (item.type !== 'cab_radio') continue;
+          const dist = eyeLocal.distanceTo(item.pos);
+          if (dist > item.radius) continue;
+          toItem.subVectors(item.pos, eyeLocal).normalize();
+          if (lookLocal.dot(toItem) > 0.62) {
+            const label = item.labelFn(state);
+            if (label) return { ...item, prompt: label };
+          }
+        }
+      }
       const prompts = {
         seat: 'Sitting on the driver\'s sofa  |  E or W A S D: Stand up',
         lounge: 'Relaxing at the window seat  |  E or W A S D: Stand up',
         lounge2: 'Relaxing at the window seat  |  E or W A S D: Stand up',
         roofChair: 'Relaxing in the deck chair on the roof  |  E or W A S D: Stand up',
+        roofLounger: 'Relaxing on the sun lounger  |  E or W A S D: Stand up',
         bedSit: 'Sitting up in bed under the blanket  |  E: Lie down  |  Z: Sleep 4h  |  W A S D: Get up',
         bedLie: 'Lying in bed under the blanket  |  E: Sit up  |  Z: Sleep 4h  |  W A S D: Get up',
       };

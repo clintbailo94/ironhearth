@@ -607,37 +607,9 @@ export class SoundEngine {
     }
   }
 
-  updateAmbient(speedFraction, weatherType, windStrength, isOutside, mixInfo = null) {
-    if (!this.initialized || !this.ctx) return;
-    const t = this.ctx.currentTime;
-    const smoothTc = 0.1; // ~0.3s to 95% settled
-
-    const loc = mixInfo || {
-      zone: isOutside ? 'outside' : 'driving_room',
-      nearWindowDist: 2.0,
-      brokenWindowInRoom: false,
-      rearHatchOpen: false,
-      shuttersClosed: false,
-      theme: 'polar',
-      hurricaneCat: 0,
-      phase: 'normal',
-      windMph: windStrength * 45,
-      reactorDist: 6.0,
-      radiationLevel: weatherType === 'radioactive' ? 1.0 : 0.0,
-    };
-
-    const m = this.computeLocationMix(loc);
-
-    // Smooth bus gains & lowpass filter
-    this.outsideBus.gain.setTargetAtTime(m.outsideGain, t, smoothTc);
-    this.outsideFilter.frequency.setTargetAtTime(m.outsideCutoffHz, t, smoothTc);
-    this.interiorBus.gain.setTargetAtTime(m.interiorGain, t, smoothTc);
-
-    // Determine weather bed target volumes
-    const mph = loc.windMph ?? windStrength * 45;
-    const isEye = weatherType === 'hurricane' && loc.phase === 'eye';
-    const isAftermath = loc.phase === 'aftermath';
-    const cat = loc.hurricaneCat || 0;
+  _computeWeatherBedVolumes(weatherType, windStrength, mph, phase, cat, theme, m, isOutside) {
+    const isEye = weatherType === 'hurricane' && phase === 'eye';
+    const isAftermath = phase === 'aftermath';
 
     let windBreeze = 0;
     let windGale = 0;
@@ -682,20 +654,113 @@ export class SoundEngine {
     const tornadoBed = !isAftermath && (weatherType === 'tornado' || weatherType === 'tornado_outbreak') ? 0.88 : 0;
     const fireBed = !isAftermath && weatherType === 'firestorm' ? 0.9 : 0;
 
-    // Terrain ambience beds
-    const theme = loc.theme || 'polar';
     const lavaAmb = theme === 'volcanic' || weatherType === 'eruption' ? 0.48 : 0;
-    const swampAmb = theme === 'swamp' ? 0.42 : 0;
-    const jungleAmb = theme === 'jungle' ? 0.42 : 0;
-    const cityAmb = theme === 'city' ? 0.34 : 0;
     const oceanAmb = theme === 'flooded' || weatherType === 'monsoon_flood' ? 0.52 : 0;
 
-    // Interior weather beds
     const rainPower = rainHeavy * 1.0 + rainLight * 0.6;
     const roofRainIn = rainPower * m.roofRainMult;
     const hailRoofIn = hailOut * m.roofRainMult;
     const winRainIn = (rainPower + hailOut * 0.5) * m.windowRainMult;
     const windHullIn = Math.min(1.0, (windGale * 0.55 + windHurricane * 0.9 + windBlizzard * 0.7) * m.windHullMult);
+    const geigerRad = weatherType === 'radioactive' ? (isOutside ? 0.7 : 0.22) : 0;
+
+    return {
+      windBreeze,
+      windGale,
+      windHurricane,
+      windBlizzard,
+      rainHeavy,
+      rainLight,
+      hailOut,
+      sandBed,
+      tornadoBed,
+      fireBed,
+      lavaAmb,
+      oceanAmb,
+      roofRainIn,
+      hailRoofIn,
+      winRainIn,
+      windHullIn,
+      geigerRad,
+    };
+  }
+
+  updateAmbient(speedFraction, weatherType, windStrength, isOutside, mixInfo = null) {
+    if (!this.initialized || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const smoothTc = 0.1; // ~0.3s to 95% settled
+
+    const loc = mixInfo || {
+      zone: isOutside ? 'outside' : 'driving_room',
+      nearWindowDist: 2.0,
+      brokenWindowInRoom: false,
+      rearHatchOpen: false,
+      shuttersClosed: false,
+      theme: 'polar',
+      hurricaneCat: 0,
+      phase: 'normal',
+      windMph: windStrength * 45,
+      reactorDist: 6.0,
+      radiationLevel: weatherType === 'radioactive' ? 1.0 : 0.0,
+    };
+
+    const m = this.computeLocationMix(loc);
+
+    // Smooth bus gains & lowpass filter
+    this.outsideBus.gain.setTargetAtTime(m.outsideGain, t, smoothTc);
+    this.outsideFilter.frequency.setTargetAtTime(m.outsideCutoffHz, t, smoothTc);
+    this.interiorBus.gain.setTargetAtTime(m.interiorGain, t, smoothTc);
+
+    // Determine weather bed target volumes (crossfading smoothly when weather is transitioning)
+    const mph = loc.windMph ?? windStrength * 45;
+    const cat = loc.hurricaneCat || 0;
+    const theme = loc.theme || 'polar';
+    const outFlag = loc.zone === 'outside';
+
+    let beds = this._computeWeatherBedVolumes(weatherType, windStrength, mph, loc.phase, cat, theme, m, outFlag);
+    const wb = loc.weatherBlend;
+    if (wb && wb.active && wb.t < 0.999) {
+      const fromBeds = this._computeWeatherBedVolumes(
+        wb.fromType,
+        windStrength,
+        mph,
+        wb.fromPhase,
+        wb.fromCat || 0,
+        theme,
+        m,
+        outFlag
+      );
+      const bt = wb.t;
+      const inv = 1 - bt;
+      for (const k of Object.keys(beds)) {
+        beds[k] = fromBeds[k] * inv + beds[k] * bt;
+      }
+    }
+
+    const {
+      windBreeze,
+      windGale,
+      windHurricane,
+      windBlizzard,
+      rainHeavy,
+      rainLight,
+      hailOut,
+      sandBed,
+      tornadoBed,
+      fireBed,
+      lavaAmb,
+      oceanAmb,
+      roofRainIn,
+      hailRoofIn,
+      winRainIn,
+      windHullIn,
+      geigerRad,
+    } = beds;
+
+    // Terrain ambience beds
+    const swampAmb = theme === 'swamp' ? 0.42 : 0;
+    const jungleAmb = theme === 'jungle' ? 0.42 : 0;
+    const cityAmb = theme === 'city' ? 0.34 : 0;
 
     // Vehicle beds
     const engOut = m.engineOutsideMult * (0.28 + speedFraction * 0.72);
@@ -709,7 +774,6 @@ export class SoundEngine {
     // Geiger counter bed near reactor shielding when radiation high, or outside in radioactive dust
     const rad = loc.radiationLevel || 0;
     const geigerNearReactor = loc.zone !== 'outside' && rDist < 3.2 ? (1 - rDist / 3.2) * (0.25 + rad * 0.55) : 0;
-    const geigerRad = weatherType === 'radioactive' ? (loc.zone === 'outside' ? 0.7 : 0.22) : 0;
     const geigerVol = Math.max(geigerNearReactor, geigerRad);
 
     const targets = {

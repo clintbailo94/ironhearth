@@ -1,7 +1,8 @@
-import { BODY_SCALE_X } from './dims.js?v=20261213151605';
+import { BODY_SCALE_X } from './dims.js?v=20261213230418';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261213151605';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261213230418';
+import { makePuffSprite } from './tank.js?v=20261213230418';
 
 const CROP_NAMES = ['Potatoes & Greens', 'Beans & Herbs'];
 export const LOWER_FLOOR_Y = 1.00;
@@ -38,6 +39,11 @@ export class TankInterior {
     this.waterGaugeTex = null;
     this.showerSteam = [];
     this.showerSteamTimer = 0;
+    this.bbqLit = false;
+    this.bbqGlowMesh = null;
+    this.bbqSmoke = [];
+    this.parasolCanopy = null;
+    this._parasolOpen = 1;
     this.growLampLight = null;
     this.growLampBarMat = null;
     this.heaterLight = null;
@@ -57,6 +63,10 @@ export class TankInterior {
     this._tmpReactorPos = new THREE.Vector3(-1.55, UPPER_FLOOR_Y + 1.1, 0.25);
     this.reactorFlickerTimer = 14;
     this.reactorFlickerActive = 0;
+    // r20: soft-glow screens allowed to keep subtle emissive (TV, computer monitor, vintage cab radio dial)
+    this._softGlowMats = [];
+    this.cabRadioOn = false;
+    this.cabRadioDialMat = null;
 
     // Shared materials (reused everywhere to minimize shader programs & draw calls)
     this._mats = {
@@ -147,26 +157,33 @@ export class TankInterior {
       porcelain: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.22 }),
       frame: new THREE.MeshStandardMaterial({ color: 0x262e38, roughness: 0.62, metalness: 0.58 }),
       bar: new THREE.MeshStandardMaterial({ color: 0x1b2028, roughness: 0.48, metalness: 0.82 }),
-      // r19: outward-only fully opaque dark privacy glass (BackSide = only seen from outside, inside view unchanged)
-      windowTint: new THREE.MeshStandardMaterial({
-        color: 0x05080c,
+      // r20: outward-only opaque dark smoked privacy glass (FrontSide oriented outward on shellGroup,
+      // so it stays dark & glossy from outside in all views/quality presets and is 100% invisible from inside)
+      windowTint: new THREE.MeshPhysicalMaterial({
+        color: 0x070d14,
         transparent: false,
         opacity: 1.0,
-        roughness: 0.05,
-        metalness: 0.72,
-        envMapIntensity: 1.6,
-        side: THREE.BackSide,
+        roughness: 0.06,
+        metalness: 0.12,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        reflectivity: 1.0,
+        envMapIntensity: 2.2,
+        side: THREE.FrontSide,
         depthWrite: true,
       }),
-      // r19: fully opaque dark privacy glass for the front windscreen too (invisible from inside)
-      windshieldTint: new THREE.MeshStandardMaterial({
-        color: 0x05080c,
+      // r20: matching glossy dark privacy glass for the front windscreen (FrontSide outward on shellGroup)
+      windshieldTint: new THREE.MeshPhysicalMaterial({
+        color: 0x070d14,
         transparent: false,
         opacity: 1.0,
-        roughness: 0.05,
-        metalness: 0.72,
-        envMapIntensity: 1.6,
-        side: THREE.BackSide,
+        roughness: 0.06,
+        metalness: 0.12,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        reflectivity: 1.0,
+        envMapIntensity: 2.2,
+        side: THREE.FrontSide,
         depthWrite: true,
       }),
       aoBlob: new THREE.MeshBasicMaterial({
@@ -207,6 +224,7 @@ export class TankInterior {
     this._buildCozyDetailsAndDecals();
     this._buildRoofDeck();
     this._buildCozyExtras();
+    this._buildR20FurnitureAndDecor();
     this._buildLighting();
     this._removeSelfGlow();
     this._mergeStaticInterior();
@@ -379,9 +397,277 @@ export class TankInterior {
     string(-1.76, 4.28, 1.76, 4.28);
     string(1.76, 4.28, 1.76, 2.85);
 
-    // Roof colliders for the turret ring, solar array base and rain funnel
-    // r13: the turret moved to the front-right roof (off the deck); its old spot is open deck now
-    this._addCollider(-0.31, 1.11, R, R + 0.4, 0.86, 3.04, 'roof_solar');
+    // =========================================================================
+    // r20b: FREED ROOF SPACE — Dog play spot, sun lounger, BBQ spot & extras
+    // =========================================================================
+    const darkSteel = new THREE.MeshStandardMaterial({ color: 0x1b2026, roughness: 0.48, metalness: 0.72 });
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.88 });
+    const cream = new THREE.MeshStandardMaterial({ color: 0xefe6d5, roughness: 0.88 });
+    const terra = new THREE.MeshStandardMaterial({ color: 0xb84a32, roughness: 0.82 });
+    const teal = new THREE.MeshStandardMaterial({ color: 0x2b6e78, roughness: 0.62, metalness: 0.12 });
+
+    // --- 1. Dog play spot for Rusty (front-left: x = -1.56..-0.32, z = -1.24..-0.20) ---
+    {
+      const gx = -0.94, gz = -0.72;
+      const grassCanvas = document.createElement('canvas');
+      grassCanvas.width = 128; grassCanvas.height = 128;
+      const gc = grassCanvas.getContext('2d');
+      gc.fillStyle = '#3b7a38';
+      gc.fillRect(0, 0, 128, 128);
+      for (let i = 0; i < 600; i++) {
+        const px = (i * 37) % 128;
+        const py = (i * 73 + (i >> 3) * 19) % 128;
+        gc.fillStyle = i % 3 === 0 ? '#4f9646' : i % 3 === 1 ? '#2e632c' : '#61a854';
+        gc.fillRect(px, py, 2, 3);
+      }
+      const grassTex = new THREE.CanvasTexture(grassCanvas);
+      grassTex.colorSpace = THREE.SRGBColorSpace;
+      const grassMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.95 });
+      add(new THREE.BoxGeometry(1.24, 0.025, 1.04), grassMat, gx, R + 0.013, gz);
+
+      // Low wooden edging & corner posts (open on the south side for Rusty & player)
+      const edgeWood = new THREE.MeshStandardMaterial({ color: 0x7c5130, roughness: 0.78 });
+      // Front edging (z = -1.24)
+      add(new THREE.BoxGeometry(1.28, 0.14, 0.05), edgeWood, gx, R + 0.08, gz - 0.52);
+      // Left edging (x = -1.56)
+      add(new THREE.BoxGeometry(0.05, 0.14, 1.06), edgeWood, gx - 0.62, R + 0.08, gz);
+      // Partial right edging (x = -0.32, z = -1.24..-0.45)
+      add(new THREE.BoxGeometry(0.05, 0.14, 0.80), edgeWood, gx + 0.62, R + 0.08, gz - 0.12);
+      for (const [px, pz] of [[-1.56, -1.24], [-0.32, -1.24], [-1.56, -0.20], [-0.32, -0.45]]) {
+        add(new THREE.BoxGeometry(0.075, 0.24, 0.075), edgeWood, px, R + 0.12, pz);
+      }
+
+      // Bright play ball
+      const ballMat = new THREE.MeshStandardMaterial({ color: 0xc4e538, roughness: 0.72 });
+      add(new THREE.SphereGeometry(0.055, 10, 8), ballMat, -0.68, R + 0.08, -0.58);
+
+      // Twisted rope toy (two coloured knotted segments)
+      const ropeA = new THREE.MeshStandardMaterial({ color: 0xd96b27, roughness: 0.92 });
+      const ropeB = new THREE.MeshStandardMaterial({ color: 0xe8dec8, roughness: 0.92 });
+      add(new THREE.CapsuleGeometry(0.022, 0.18, 4, 6), ropeA, -1.08, R + 0.048, -0.92, 0.2, 0.6, Math.PI / 2);
+      add(new THREE.CapsuleGeometry(0.022, 0.16, 4, 6), ropeB, -1.06, R + 0.052, -0.90, -0.2, 0.8, Math.PI / 2);
+      add(new THREE.SphereGeometry(0.034, 8, 6), ropeA, -1.18, R + 0.052, -0.86);
+      add(new THREE.SphereGeometry(0.034, 8, 6), ropeB, -0.96, R + 0.052, -0.97);
+
+      // Chew bone (shaft + 4 knobs)
+      const boneMat = new THREE.MeshStandardMaterial({ color: 0xf0e4c8, roughness: 0.75 });
+      add(new THREE.CylinderGeometry(0.022, 0.022, 0.18, 8), boneMat, -0.76, R + 0.048, -0.98, Math.PI / 2, 0, 0.45);
+      for (const [bx, bz] of [[-0.84, -1.03], [-0.82, -0.97], [-0.70, -0.99], [-0.68, -0.93]]) {
+        add(new THREE.SphereGeometry(0.028, 8, 6), boneMat, bx, R + 0.048, bz);
+      }
+
+      // Stainless water bowl + water surface
+      const bx = -1.38, bz = -0.38;
+      add(new THREE.CylinderGeometry(0.115, 0.135, 0.08, 14), chrome, bx, R + 0.065, bz);
+      add(new THREE.CircleGeometry(0.102, 14), new THREE.MeshStandardMaterial({ color: 0x3b82a6, roughness: 0.12, metalness: 0.2 }), bx, R + 0.098, bz, -Math.PI / 2);
+
+      this._addCollider(-0.37, -0.27, R, R + 0.35, -1.24, -0.45, 'roof_dog_fence');
+      this._addCollider(-1.52, -1.24, R, R + 0.25, -0.52, -0.24, 'roof_dog_bowl');
+    }
+
+    // --- 2. Sun lounger / lying bench + small outdoor rug + parasol + cool box (mid-right) ---
+    {
+      const lx = 1.04, lz = 1.48;
+      // Small woven outdoor rug under the lounger
+      const lRugCanvas = document.createElement('canvas');
+      lRugCanvas.width = 96; lRugCanvas.height = 128;
+      const lrc = lRugCanvas.getContext('2d');
+      lrc.fillStyle = '#d8c3a5'; lrc.fillRect(0, 0, 96, 128);
+      for (let y = 8; y < 120; y += 16) {
+        lrc.fillStyle = (y / 16) % 2 === 0 ? '#2f5d62' : '#b84a32';
+        lrc.fillRect(6, y, 84, 6);
+      }
+      lrc.strokeStyle = '#6b4c35'; lrc.lineWidth = 4; lrc.strokeRect(3, 3, 90, 122);
+      const lRugTex = new THREE.CanvasTexture(lRugCanvas);
+      lRugTex.colorSpace = THREE.SRGBColorSpace;
+      add(new THREE.PlaneGeometry(1.16, 1.88), new THREE.MeshStandardMaterial({ map: lRugTex, roughness: 0.95 }), lx - 0.02, R + 0.008, lz, -Math.PI / 2);
+
+      // Sun lounger wooden frame
+      const lounger = new THREE.Group();
+      lounger.position.set(lx, R, lz);
+      sh.add(lounger);
+      for (const sx of [-0.30, 0.30]) {
+        add(new THREE.BoxGeometry(0.05, 0.06, 1.62), wood, sx, 0.30, 0, 0, 0, 0, lounger);
+        add(new THREE.BoxGeometry(0.05, 0.28, 0.05), wood, sx, 0.14, -0.72, 0, 0, 0, lounger);
+        add(new THREE.BoxGeometry(0.05, 0.28, 0.05), wood, sx, 0.14, 0.72, 0, 0, 0, lounger);
+        // Backrest side struts
+        add(new THREE.BoxGeometry(0.04, 0.04, 0.68), wood, sx, 0.50, -0.50, 0.56, 0, 0, lounger);
+        // Support prop behind backrest
+        add(new THREE.BoxGeometry(0.035, 0.38, 0.035), wood, sx, 0.44, -0.68, -0.35, 0, 0, lounger);
+      }
+      add(new THREE.BoxGeometry(0.64, 0.04, 0.05), wood, 0, 0.28, 0.76, 0, 0, 0, lounger);
+      add(new THREE.BoxGeometry(0.64, 0.04, 0.05), wood, 0, 0.28, -0.76, 0, 0, 0, lounger);
+
+      // Padded cushion (flat seat/leg section + reclining backrest)
+      const padMat = new THREE.MeshStandardMaterial({ color: 0xe6dcc8, roughness: 0.92 });
+      add(new THREE.BoxGeometry(0.58, 0.09, 1.02), padMat, 0, 0.36, 0.28, 0, 0, 0, lounger);
+      add(new THREE.BoxGeometry(0.58, 0.09, 0.64), padMat, 0, 0.53, -0.48, 0.56, 0, 0, lounger);
+      // Rolled headrest cushion + folded terracotta towel at the foot
+      add(new THREE.CylinderGeometry(0.075, 0.075, 0.48, 10), teal, 0, 0.70, -0.68, 0, 0, Math.PI / 2, lounger);
+      add(new THREE.BoxGeometry(0.46, 0.06, 0.28), terra, 0.02, 0.43, 0.60, 0, 0.08, 0, lounger);
+
+      this._addCollider(lx - 0.36, lx + 0.36, R, R + 0.80, lz - 0.84, lz + 0.84, 'roof_lounger');
+      this.interactables.push({
+        id: 'roof_lounger', type: 'lounge', pos: new THREE.Vector3(lx, R + 0.5, lz), radius: 1.6,
+        data: { pose: 'roofLounger' }, labelFn: () => 'E: Lie on the sun lounger',
+      });
+
+      // Parasol beside the lounger (folds smoothly when driving)
+      const px = 1.52, pz = 2.02;
+      add(new THREE.CylinderGeometry(0.18, 0.20, 0.07, 14), darkSteel, px, R + 0.035, pz);
+      add(new THREE.CylinderGeometry(0.024, 0.028, 2.08, 8), wood, px, R + 1.07, pz);
+      const canopy = new THREE.Group();
+      canopy.position.set(px, R + 2.06, pz);
+      canopy.userData.noMerge = true;
+      sh.add(canopy);
+      const paraCanvas = document.createElement('canvas');
+      paraCanvas.width = 64; paraCanvas.height = 8;
+      const pc = paraCanvas.getContext('2d');
+      for (let i = 0; i < 8; i++) {
+        pc.fillStyle = i % 2 === 0 ? '#c45136' : '#f2e8d5';
+        pc.fillRect(i * 8, 0, 8, 8);
+      }
+      const paraTex = new THREE.CanvasTexture(paraCanvas);
+      paraTex.colorSpace = THREE.SRGBColorSpace;
+      const paraMat = new THREE.MeshStandardMaterial({ map: paraTex, roughness: 0.85, side: THREE.DoubleSide });
+      const dome = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.34, 8, 1, true), paraMat);
+      dome.position.set(0, -0.14, 0);
+      dome.castShadow = true;
+      canopy.add(dome);
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6), wood);
+      finial.position.set(0, 0.05, 0);
+      canopy.add(finial);
+      this.parasolCanopy = canopy;
+      this._addCollider(px - 0.12, px + 0.12, R, R + 2.2, pz - 0.12, pz + 0.12, 'roof_parasol');
+
+      // Cool box beside the lounger head
+      const cbx = 1.44, cbz = 0.48;
+      add(new THREE.BoxGeometry(0.36, 0.26, 0.44), teal, cbx, R + 0.13, cbz);
+      add(new THREE.BoxGeometry(0.38, 0.06, 0.46), cream, cbx, R + 0.29, cbz);
+      add(new THREE.BoxGeometry(0.03, 0.05, 0.08), darkSteel, cbx - 0.19, R + 0.25, cbz);
+      for (const hz of [-0.23, 0.23]) {
+        add(new THREE.BoxGeometry(0.14, 0.025, 0.025), cream, cbx, R + 0.22, cbz + hz);
+      }
+      this._addCollider(cbx - 0.20, cbx + 0.20, R, R + 0.45, cbz - 0.24, cbz + 0.24, 'roof_coolbox');
+    }
+
+    // --- 3. Barbecue spot (front-right, away from hatch: kettle BBQ, side table, gas bottle & charcoal bag) ---
+    {
+      const qx = 1.24, qz = -0.82;
+      // Kettle BBQ tripod legs + ash tray + wheels
+      for (const [ox, oz, rx, rz] of [[-0.14, -0.14, -0.14, 0.14], [0.14, -0.14, -0.14, -0.14], [0, 0.16, 0.16, 0]]) {
+        add(new THREE.CylinderGeometry(0.014, 0.014, 0.66, 6), chrome, qx + ox, R + 0.32, qz + oz, rx, 0, rz);
+      }
+      add(new THREE.CylinderGeometry(0.16, 0.14, 0.02, 12), chrome, qx, R + 0.22, qz);
+      for (const wx of [-0.18, 0.18]) {
+        add(new THREE.CylinderGeometry(0.055, 0.055, 0.03, 10), darkSteel, qx + wx, R + 0.055, qz - 0.17, 0, 0, Math.PI / 2);
+      }
+      // Enamelled black kettle bowl
+      const bowlMat = new THREE.MeshStandardMaterial({ color: 0x181c22, roughness: 0.34, metalness: 0.62, side: THREE.DoubleSide });
+      add(new THREE.SphereGeometry(0.28, 14, 10, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5), bowlMat, qx, R + 0.78, qz);
+      // Dark charcoal bed inside
+      add(new THREE.CylinderGeometry(0.22, 0.18, 0.04, 12), new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.96 }), qx, R + 0.68, qz);
+      // Glowing coals when lit (ONLY new emissive on roof!)
+      const glowMat = new THREE.MeshStandardMaterial({
+        color: 0xff5a1f,
+        emissive: 0xff4500,
+        emissiveIntensity: 1.9,
+        roughness: 0.7,
+      });
+      const bbqGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.18, 0.03, 12), glowMat);
+      bbqGlow.position.set(qx, R + 0.70, qz);
+      bbqGlow.visible = false;
+      bbqGlow.userData.noMerge = true;
+      sh.add(bbqGlow);
+      this.bbqGlowMesh = bbqGlow;
+
+      // Chrome grill grate
+      add(new THREE.TorusGeometry(0.26, 0.008, 6, 18), chrome, qx, R + 0.77, qz, Math.PI / 2);
+      for (let g = -3; g <= 3; g++) {
+        const halfLen = Math.sqrt(Math.max(0.01, 0.25 * 0.25 - (g * 0.065) * (g * 0.065))) * 2;
+        add(new THREE.CylinderGeometry(0.005, 0.005, halfLen, 4), chrome, qx + g * 0.065, R + 0.77, qz, Math.PI / 2);
+      }
+      // Propped kettle lid resting on back rim
+      const lid = new THREE.Group();
+      lid.position.set(qx + 0.22, R + 0.86, qz - 0.14);
+      lid.rotation.set(-0.35, -0.45, -1.05);
+      sh.add(lid);
+      add(new THREE.SphereGeometry(0.275, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), bowlMat, 0, -0.06, 0, 0, 0, 0, lid);
+      add(new THREE.BoxGeometry(0.14, 0.025, 0.03), wood, 0, 0.24, 0, 0, 0, 0, lid);
+
+      // Cheap soft puff smoke sprites for BBQ when lit (reuses tank.js soft puff sprite)
+      const smokeGrp = new THREE.Group();
+      smokeGrp.userData.noMerge = true;
+      sh.add(smokeGrp);
+      for (let i = 0; i < 4; i++) {
+        const sp = makePuffSprite(0xd6dde4, 0.34, 0);
+        sp.position.set(qx, R + 0.88, qz);
+        sp.visible = false;
+        smokeGrp.add(sp);
+        this.bbqSmoke.push({ mesh: sp, phase: i / 4, baseX: qx, baseY: R + 0.86, baseZ: qz });
+      }
+
+      this._addCollider(qx - 0.30, qx + 0.30, R, R + 1.05, qz - 0.30, qz + 0.30, 'roof_bbq');
+      this.interactables.push({
+        id: 'roof_bbq', type: 'roof_bbq', pos: new THREE.Vector3(qx, R + 0.8, qz), radius: 1.6,
+        labelFn: () => (this.bbqLit ? 'E: BBQ: put out' : 'E: BBQ: light'),
+      });
+
+      // Little BBQ side prep table with plates & tongs
+      const btx = 0.48, btz = -0.96;
+      add(new THREE.BoxGeometry(0.60, 0.04, 0.40), wood, btx, R + 0.74, btz);
+      add(new THREE.BoxGeometry(0.54, 0.03, 0.34), wood, btx, R + 0.24, btz);
+      for (const [lx2, lz2] of [[-0.27, -0.17], [0.27, -0.17], [-0.27, 0.17], [0.27, 0.17]]) {
+        add(new THREE.CylinderGeometry(0.015, 0.015, 0.74, 6), darkSteel, btx + lx2, R + 0.37, btz + lz2);
+      }
+      // Stack of 3 ceramic plates
+      for (let p = 0; p < 3; p++) {
+        add(new THREE.CylinderGeometry(0.11, 0.085, 0.016, 12), cream, btx - 0.14, R + 0.77 + p * 0.017, btz - 0.02);
+      }
+      // Metal tongs resting on table
+      add(new THREE.BoxGeometry(0.015, 0.01, 0.24), chrome, btx + 0.08, R + 0.768, btz + 0.02, 0, 0.22, 0);
+      add(new THREE.BoxGeometry(0.015, 0.01, 0.24), chrome, btx + 0.11, R + 0.768, btz + 0.02, 0, 0.04, 0);
+      // Sauce bottle
+      add(new THREE.CylinderGeometry(0.024, 0.026, 0.13, 8), terra, btx + 0.21, R + 0.825, btz - 0.08);
+      this._addCollider(btx - 0.32, btx + 0.32, R, R + 0.85, btz - 0.23, btz + 0.23, 'roof_bbq_table');
+
+      // Gas bottle + charcoal bag beside the BBQ
+      const gbx = 1.46, gbz = -0.34;
+      const gasMat = new THREE.MeshStandardMaterial({ color: 0xb93829, roughness: 0.45, metalness: 0.35 });
+      add(new THREE.CylinderGeometry(0.125, 0.125, 0.40, 12), gasMat, gbx, R + 0.20, gbz);
+      add(new THREE.SphereGeometry(0.125, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), gasMat, gbx, R + 0.40, gbz);
+      add(new THREE.TorusGeometry(0.07, 0.014, 6, 12), gasMat, gbx, R + 0.51, gbz, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.018, 0.018, 0.07, 8), new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: 0.35, metalness: 0.75 }), gbx, R + 0.52, gbz);
+      // Kraft paper charcoal bag
+      const bagMat = new THREE.MeshStandardMaterial({ color: 0x8b6b4a, roughness: 0.94 });
+      add(new THREE.BoxGeometry(0.18, 0.36, 0.12), bagMat, 1.44, R + 0.18, -0.12, 0.10, -0.18, 0.05);
+      add(new THREE.BoxGeometry(0.185, 0.08, 0.125), darkSteel, 1.44, R + 0.22, -0.12, 0.10, -0.18, 0.05);
+      this._addCollider(1.26, 1.66, R, R + 0.65, -0.48, -0.02, 'roof_bbq_fuel');
+    }
+
+    // --- 4. Extra roof touches: herb planter trough (left rail) & front potted plant ---
+    {
+      const hbx = -1.46, hbz = 1.50;
+      const soilMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1e, roughness: 0.96 });
+      add(new THREE.BoxGeometry(0.34, 0.30, 0.90), wood, hbx, R + 0.15, hbz);
+      add(new THREE.BoxGeometry(0.28, 0.04, 0.84), soilMat, hbx, R + 0.29, hbz);
+      for (let i = 0; i < 6; i++) {
+        const hz2 = hbz - 0.32 + i * 0.13;
+        add(new THREE.IcosahedronGeometry(0.10 + (i % 2) * 0.025, 0), i % 2 ? leaf : leaf2, hbx + ((i % 3) - 1) * 0.04, R + 0.38 + (i % 2) * 0.03, hz2);
+      }
+      this._addCollider(hbx - 0.19, hbx + 0.19, R, R + 0.60, hbz - 0.47, hbz + 0.47, 'roof_herbbox');
+
+      // Potted plant tucked by front rail between dog spot and BBQ table
+      const fpx = -0.04, fpz = -1.18;
+      add(new THREE.CylinderGeometry(0.16, 0.12, 0.28, 10), pot, fpx, R + 0.14, fpz);
+      for (let k = 0; k < 5; k++) {
+        const a = k * 1.26;
+        add(new THREE.IcosahedronGeometry(0.12 - k * 0.01, 0), k % 2 ? leaf : leaf2, fpx + Math.cos(a) * 0.07, R + 0.35 + k * 0.045, fpz + Math.sin(a) * 0.07);
+      }
+      this._addCollider(fpx - 0.18, fpx + 0.18, R, R + 0.60, fpz - 0.18, fpz + 0.18, 'roof_plant_front');
+    }
+
+    // Roof colliders for exhaust, mast and rain funnel (r20b: solar array moved to bump-box roof)
     this._addCollider(-1.59, -0.97, R, R + 1.6, 2.22, 3.68, 'roof_exhaust');
     this._addCollider(1.2, 1.58, R, R + 1.0, 3.45, 3.85, 'roof_mast');
     this._addCollider(0.85, 1.45, R, R + 1.0, 2.65, 3.25, 'roof_funnel');
@@ -593,6 +879,462 @@ export class TankInterior {
     if (!this.roofHatchOpen || this.roofHatchOpen.visible === !!open) return;
     this.roofHatchOpen.visible = !!open;
     this.roofHatchClosed.visible = !open;
+  }
+
+  // r20: toggle the driver-side vintage cab radio dial light on/off
+  toggleCabRadio() {
+    this.cabRadioOn = !this.cabRadioOn;
+    if (this.cabRadioDialMat) {
+      if (this.cabRadioOn) {
+        this.cabRadioDialMat.color.setHex(0xffd27d);
+        this.cabRadioDialMat.emissive.setHex(0xff9f2e);
+        this.cabRadioDialMat.emissiveIntensity = 1.25;
+      } else {
+        this.cabRadioDialMat.color.setHex(0x3a2a18);
+        this.cabRadioDialMat.emissive.setHex(0x000000);
+        this.cabRadioDialMat.emissiveIntensity = 0;
+      }
+    }
+    return this.cabRadioOn;
+  }
+
+  // r20: new furniture & homey decor (merged into interiorPropsGroup except live radio dial)
+  _buildR20FurnitureAndDecor() {
+    const L = LOWER_FLOOR_Y;
+    const U = UPPER_FLOOR_Y;
+    const wood = this._mats.wood;
+    const darkWood = this._mats.darkWood;
+    const trim = this._mats.trim;
+    const metal = this._mats.metal;
+    const chrome = this._mats.chrome;
+    const brass = this._mats.brass;
+    const fabric = this._mats.fabric;
+    const plaid = this._mats.plaidThrow;
+    const porcelain = this._mats.porcelain;
+
+    const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = this.group) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    };
+    const std = (color, roughness = 0.8, metalness = 0.05) =>
+      new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    const makeCanvasTex = (w, h, draw) => {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      draw(c.getContext('2d'), w, h);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    };
+
+    const bezelMat = std(0x16191f, 0.35, 0.45);
+    const leafA = std(0x3f7d3a, 0.82);
+    const leafB = std(0x5a9a3c, 0.82);
+    const terracotta = std(0xb5562f, 0.85);
+    const ceramicPot = std(0xd6cfc2, 0.55);
+
+    // =========================================================================
+    // 1. LOWER DECK — WALL-MOUNTED FLAT TV (facing the driver's lounge sofa)
+    //    Mounted on right cab/lounge wall at (1.65, 2.28, -2.32), angled slightly forward
+    // =========================================================================
+    {
+      const tvGroup = new THREE.Group();
+      tvGroup.position.set(1.64, 2.28, -2.32);
+      tvGroup.rotation.y = -Math.PI / 2 + 0.16;
+      this.group.add(tvGroup);
+
+      // Wall bracket arm
+      add(new THREE.BoxGeometry(0.14, 0.14, 0.05), trim, 0, 0, -0.04, 0, 0, 0, tvGroup);
+      // Thin dark bezel
+      add(new THREE.BoxGeometry(0.84, 0.48, 0.032), bezelMat, 0, 0, 0, 0, 0, 0, tvGroup);
+      // Dark screen with faint soft-lit post-apocalyptic cabin-broadcast picture
+      const tvTex = makeCanvasTex(256, 144, (g, w, h) => {
+        const sky = g.createLinearGradient(0, 0, 0, h);
+        sky.addColorStop(0, '#101b29');
+        sky.addColorStop(0.55, '#25394f');
+        sky.addColorStop(1, '#3d2c24');
+        g.fillStyle = sky;
+        g.fillRect(0, 0, w, h);
+        // Warm sunset glow on horizon
+        const sun = g.createRadialGradient(w * 0.52, h * 0.62, 4, w * 0.52, h * 0.62, 54);
+        sun.addColorStop(0, 'rgba(255, 200, 120, 0.85)');
+        sun.addColorStop(1, 'rgba(255, 140, 60, 0)');
+        g.fillStyle = sun;
+        g.fillRect(0, 0, w, h);
+        // Silhouette hills
+        g.fillStyle = '#0e131a';
+        g.beginPath();
+        g.moveTo(0, h * 0.72);
+        g.quadraticCurveTo(w * 0.25, h * 0.56, w * 0.5, h * 0.68);
+        g.quadraticCurveTo(w * 0.78, h * 0.54, w, h * 0.70);
+        g.lineTo(w, h);
+        g.lineTo(0, h);
+        g.fill();
+        // Subtle scanlines + channel tag
+        g.fillStyle = 'rgba(255,255,255,0.04)';
+        for (let y = 0; y < h; y += 4) g.fillRect(0, y, w, 1);
+        g.fillStyle = 'rgba(210,235,255,0.55)';
+        g.font = '10px monospace';
+        g.fillText('CH 04  ARCHIVE TAPE', 10, 16);
+      });
+      const tvScreenMat = new THREE.MeshStandardMaterial({
+        map: tvTex,
+        emissiveMap: tvTex,
+        emissive: new THREE.Color(0xc8dcf0),
+        emissiveIntensity: 0.52,
+        roughness: 0.14,
+        metalness: 0.1,
+      });
+      this._softGlowMats.push(tvScreenMat);
+      add(new THREE.PlaneGeometry(0.78, 0.42), tvScreenMat, 0, 0, 0.018, 0, 0, 0, tvGroup);
+    }
+
+    // =========================================================================
+    // 2. LOWER DECK — SMALL VINTAGE RADIO ON DASHBOARD (DRIVER SIDE, INTERACTABLE)
+    //    Placed at (-1.06, 1.88, -3.66), reachable from the driver's seat!
+    // =========================================================================
+    {
+      const rx = -1.06, ry = 1.88, rz = -3.66;
+      const radioGroup = new THREE.Group();
+      radioGroup.position.set(rx, ry, rz);
+      radioGroup.rotation.y = 0.22; // angled slightly toward driver
+      this.group.add(radioGroup);
+
+      // Warm walnut-wood vintage cabinet
+      add(new RoundedBoxGeometry(0.26, 0.15, 0.14, 2, 0.014), darkWood, 0, 0, 0, 0, 0, 0, radioGroup);
+      // Woven cloth speaker grille (left side)
+      const grilleMat = std(0x8c7758, 0.94);
+      add(new THREE.BoxGeometry(0.11, 0.10, 0.01), grilleMat, -0.055, 0.005, 0.072, 0, 0, 0, radioGroup);
+      for (let s = -1; s <= 1; s++) {
+        add(new THREE.BoxGeometry(0.105, 0.006, 0.012), brass, -0.055, 0.005 + s * 0.028, 0.074, 0, 0, 0, radioGroup);
+      }
+      // Illuminated tuning dial scale (right side, toggles ON/OFF)
+      this.cabRadioDialMat = new THREE.MeshStandardMaterial({
+        color: 0x3a2a18,
+        emissive: new THREE.Color(0x000000),
+        emissiveIntensity: 0,
+        roughness: 0.25,
+      });
+      this._softGlowMats.push(this.cabRadioDialMat);
+      const dialFace = add(new THREE.PlaneGeometry(0.088, 0.044), this.cabRadioDialMat, 0.058, 0.026, 0.073, 0, 0, 0, radioGroup);
+      dialFace.userData.noMerge = true;
+      // Twin brass tuning / volume knobs
+      for (const kx of [0.032, 0.084]) {
+        add(new THREE.CylinderGeometry(0.015, 0.016, 0.018, 10), brass, kx, -0.032, 0.076, Math.PI / 2, 0, 0, radioGroup);
+      }
+      // Short chrome telescopic whip antenna
+      add(new THREE.CylinderGeometry(0.003, 0.005, 0.22, 6), chrome, -0.10, 0.18, -0.04, 0, 0, 0.12, radioGroup);
+
+      this.interactables.push({
+        id: 'cab_radio',
+        type: 'cab_radio',
+        pos: new THREE.Vector3(rx, ry, rz),
+        radius: 2.2,
+        labelFn: () => (this.cabRadioOn ? 'E: Radio: ON (turn off)' : 'E: Radio: OFF (turn on)'),
+      });
+    }
+
+    // =========================================================================
+    // 3. LOWER DECK — COMPUTER DESK + MONITOR + KEYBOARD + MOUSE + LAMP + CHAIR
+    //    Placed at (-0.58, LOWER_FLOOR_Y, 0.92) flush against rear of bed partition
+    // =========================================================================
+    {
+      const dx = -0.58, dz = 0.92;
+      // Desk tabletop + legs + under-desk drawer
+      add(new THREE.BoxGeometry(0.76, 0.04, 0.44), wood, dx, L + 0.74, dz);
+      for (const [lx, lz] of [[-0.34, -0.18], [0.34, -0.18], [-0.34, 0.18], [0.34, 0.18]]) {
+        add(new THREE.BoxGeometry(0.04, 0.72, 0.04), darkWood, dx + lx, L + 0.36, dz + lz);
+      }
+      add(new THREE.BoxGeometry(0.24, 0.24, 0.38), darkWood, dx + 0.22, L + 0.58, dz);
+      add(new THREE.SphereGeometry(0.014, 8, 6), brass, dx + 0.22, L + 0.60, dz + 0.20);
+
+      // Monitor stand + thin bezel + soft-lit terminal/map screen
+      add(new THREE.BoxGeometry(0.16, 0.015, 0.12), bezelMat, dx, L + 0.768, dz - 0.10);
+      add(new THREE.BoxGeometry(0.04, 0.14, 0.03), bezelMat, dx, L + 0.84, dz - 0.12);
+      add(new THREE.BoxGeometry(0.42, 0.27, 0.025), bezelMat, dx, L + 0.98, dz - 0.11);
+      const pcTex = makeCanvasTex(192, 128, (g, w, h) => {
+        g.fillStyle = '#0c1821';
+        g.fillRect(0, 0, w, h);
+        g.fillStyle = '#1b3a4b';
+        g.fillRect(6, 6, w - 12, 16);
+        g.fillStyle = '#7dd3fc';
+        g.font = '10px monospace';
+        g.fillText('IRONHEARTH LOG // v2.0', 12, 18);
+        g.fillStyle = '#4ade80';
+        const lines = [
+          '> SYS: REACTOR NOMINAL',
+          '> HULL: SEALED / AFLOAT OK',
+          '> WEATHER: TRACKING...',
+          '> NOTES: STAY WARM',
+          '> _',
+        ];
+        lines.forEach((ln, i) => g.fillText(ln, 12, 38 + i * 16));
+      });
+      const pcScreenMat = new THREE.MeshStandardMaterial({
+        map: pcTex,
+        emissiveMap: pcTex,
+        emissive: new THREE.Color(0x9be7ff),
+        emissiveIntensity: 0.48,
+        roughness: 0.16,
+      });
+      this._softGlowMats.push(pcScreenMat);
+      add(new THREE.PlaneGeometry(0.38, 0.23), pcScreenMat, dx, L + 0.98, dz - 0.095);
+
+      // Keyboard + mouse pad + mouse
+      add(new THREE.BoxGeometry(0.28, 0.014, 0.10), bezelMat, dx - 0.04, L + 0.768, dz + 0.07);
+      add(new THREE.BoxGeometry(0.13, 0.004, 0.12), std(0x28303b, 0.9), dx + 0.19, L + 0.762, dz + 0.07);
+      add(new RoundedBoxGeometry(0.045, 0.02, 0.072, 2, 0.008), bezelMat, dx + 0.19, L + 0.774, dz + 0.07);
+
+      // Small desk lamp (no emissive)
+      add(new THREE.CylinderGeometry(0.048, 0.056, 0.02, 10), trim, dx - 0.27, L + 0.77, dz - 0.10);
+      add(new THREE.CylinderGeometry(0.009, 0.009, 0.26, 6), brass, dx - 0.27, L + 0.90, dz - 0.10, 0.15, 0, -0.18);
+      add(new THREE.ConeGeometry(0.065, 0.09, 10, 1, true), std(0x2b4d3e, 0.55, 0.25), dx - 0.23, L + 1.00, dz - 0.05, 0.35, 0, -0.35);
+
+      // Ceramic mug + tiny succulent on desk
+      add(new THREE.CylinderGeometry(0.032, 0.029, 0.075, 10), std(0xc9643b, 0.38), dx + 0.28, L + 0.798, dz - 0.05);
+      add(new THREE.CylinderGeometry(0.036, 0.028, 0.055, 8), terracotta, dx - 0.28, L + 0.788, dz + 0.10);
+      add(new THREE.IcosahedronGeometry(0.04, 0), leafA, dx - 0.28, L + 0.84, dz + 0.10);
+
+      // Compact desk chair tucked neatly in front
+      const chZ = dz + 0.36;
+      add(new THREE.CylinderGeometry(0.18, 0.20, 0.03, 10), trim, dx, L + 0.02, chZ);
+      add(new THREE.CylinderGeometry(0.024, 0.028, 0.40, 8), trim, dx, L + 0.22, chZ);
+      add(new RoundedBoxGeometry(0.40, 0.06, 0.38, 2, 0.02), std(0x475569, 0.85), dx, L + 0.44, chZ);
+      add(new RoundedBoxGeometry(0.38, 0.36, 0.05, 2, 0.02), std(0x475569, 0.85), dx, L + 0.65, chZ + 0.17, 0.08, 0, 0);
+
+      // Collider for desk footprint
+      this._addCollider(dx - 0.38, dx + 0.38, L, L + 1.35, dz - 0.22, dz + 0.24, 'computer_desk');
+    }
+
+    // =========================================================================
+    // 4. TOP FLOOR — PROPER BED FOR THE SURVIVOR + BEDSIDE TABLE & LAMP
+    //    Placed in front-left nook at (-1.08, UPPER_FLOOR_Y, -3.34)
+    // =========================================================================
+    {
+      const bx = -1.08, bz = -3.34;
+      // Solid wooden bed frame + legs
+      add(new THREE.BoxGeometry(1.08, 0.24, 1.76), darkWood, bx, U + 0.18, bz);
+      for (const [lx, lz] of [[-0.48, -0.82], [0.48, -0.82], [-0.48, 0.82], [0.48, 0.82]]) {
+        add(new THREE.BoxGeometry(0.06, 0.10, 0.06), darkWood, bx + lx, U + 0.05, bz + lz);
+      }
+      // Panelled wooden headboard against front wall
+      add(new THREE.BoxGeometry(1.10, 0.74, 0.07), wood, bx, U + 0.52, bz - 0.86);
+      add(new THREE.BoxGeometry(0.96, 0.52, 0.02), darkWood, bx, U + 0.56, bz - 0.815);
+      // Thick plush mattress
+      add(new RoundedBoxGeometry(1.02, 0.16, 1.68, 2, 0.03), porcelain, bx, U + 0.38, bz);
+      // Warm quilted duvet/blanket covering lower 70% of bed
+      const duvetMat = std(0x3a5a6e, 0.92);
+      add(new RoundedBoxGeometry(1.05, 0.11, 1.18, 3, 0.04), duvetMat, bx, U + 0.47, bz + 0.24);
+      // Folded plaid throw across foot of bed
+      add(new RoundedBoxGeometry(1.06, 0.05, 0.34, 2, 0.02), plaid, bx, U + 0.53, bz + 0.64);
+      // Two soft pillows
+      const pilMat = std(0xf5ecd8, 0.92);
+      for (const px of [bx - 0.24, bx + 0.24]) {
+        add(new RoundedBoxGeometry(0.40, 0.12, 0.28, 3, 0.04), pilMat, px, U + 0.52, bz - 0.60, 0.18, 0, 0);
+      }
+      // Accent terracotta cushion
+      add(new RoundedBoxGeometry(0.28, 0.20, 0.10, 3, 0.035), std(0xa84324, 0.92), bx, U + 0.55, bz - 0.42, 0.32, 0, 0);
+
+      // Small bedside nightstand + table lamp + mug beside the headboard
+      const nx = -0.40, nz = -4.02;
+      add(new THREE.BoxGeometry(0.32, 0.48, 0.32), darkWood, nx, U + 0.24, nz);
+      add(new THREE.BoxGeometry(0.34, 0.03, 0.34), wood, nx, U + 0.495, nz);
+      // Small table lamp (unlit warm fabric shade, no emissive)
+      add(new THREE.CylinderGeometry(0.042, 0.055, 0.13, 10), brass, nx - 0.05, U + 0.575, nz - 0.04);
+      add(new THREE.CylinderGeometry(0.065, 0.10, 0.13, 12, 1, true), std(0xe8d9b8, 0.92), nx - 0.05, U + 0.68, nz - 0.04);
+      // Ceramic bedside mug
+      add(new THREE.CylinderGeometry(0.032, 0.028, 0.075, 10), std(0x2a6f73, 0.38), nx + 0.08, U + 0.55, nz + 0.05);
+
+      this._addCollider(bx - 0.55, bx + 0.55, U, U + 0.92, bz - 0.90, bz + 0.88, 'upper_bed');
+      this._addCollider(nx - 0.17, nx + 0.17, U, U + 0.60, nz - 0.17, nz + 0.17, 'upper_nightstand');
+    }
+
+    // =========================================================================
+    // 5. TOP FLOOR — SECOND, MORE COMFORTABLE DEEP SOFA
+    //    Backed against upper ladder railing at (-0.30, UPPER_FLOOR_Y, 1.82), facing +X
+    // =========================================================================
+    {
+      const sfGroup = new THREE.Group();
+      sfGroup.position.set(-0.30, U, 1.82);
+      sfGroup.rotation.y = Math.PI / 2; // faces +X into the upper deck
+      this.group.add(sfGroup);
+
+      const velvetMat = new THREE.MeshStandardMaterial({
+        color: 0x2f5a5c,
+        normalMap: this.textures.fabricNormal,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughness: 0.93,
+      });
+      const cushionOchre = std(0xd98a2b, 0.92);
+      const cushionRust = std(0xa84324, 0.92);
+
+      // Low dark-wood block feet & sturdy frame base
+      for (const [fx, fz] of [[-0.50, -0.26], [0.50, -0.26], [-0.50, 0.26], [0.50, 0.26]]) {
+        add(new THREE.BoxGeometry(0.07, 0.08, 0.07), darkWood, fx, 0.04, fz, 0, 0, 0, sfGroup);
+      }
+      add(new RoundedBoxGeometry(1.16, 0.16, 0.64, 2, 0.03), velvetMat, 0, 0.15, 0, 0, 0, 0, sfGroup);
+      // Deep plush dual seat cushions
+      for (const cx of [-0.26, 0.26]) {
+        add(new RoundedBoxGeometry(0.50, 0.18, 0.56, 3, 0.06), velvetMat, cx, 0.31, 0.03, 0, 0, 0, sfGroup);
+      }
+      // Tall plush reclined backrest + cushions
+      add(new RoundedBoxGeometry(1.16, 0.56, 0.14, 3, 0.04), velvetMat, 0, 0.50, -0.26, -0.10, 0, 0, sfGroup);
+      for (const cx of [-0.26, 0.26]) {
+        add(new RoundedBoxGeometry(0.49, 0.44, 0.16, 3, 0.06), velvetMat, cx, 0.56, -0.15, -0.16, 0, 0, sfGroup);
+      }
+      // Wide rolled cushioned armrests at both ends
+      for (const ax of [-0.54, 0.54]) {
+        add(new RoundedBoxGeometry(0.14, 0.44, 0.66, 3, 0.055), velvetMat, ax, 0.36, 0, 0, 0, 0, sfGroup);
+        add(new THREE.CylinderGeometry(0.085, 0.085, 0.66, 10), velvetMat, ax, 0.56, 0, Math.PI / 2, 0, 0, sfGroup);
+      }
+      // Draped plaid throw over one armrest
+      add(new RoundedBoxGeometry(0.20, 0.36, 0.34, 2, 0.02), plaid, -0.53, 0.44, 0.12, 0, 0.06, 0.08, sfGroup);
+      // Two cosy accent cushions
+      add(new RoundedBoxGeometry(0.26, 0.24, 0.10, 3, 0.045), cushionOchre, -0.34, 0.49, -0.02, -0.22, 0.32, 0.08, sfGroup);
+      add(new RoundedBoxGeometry(0.26, 0.24, 0.10, 3, 0.045), cushionRust, 0.34, 0.49, -0.02, -0.22, -0.28, -0.06, sfGroup);
+
+      this._addCollider(-0.64, 0.04, U, U + 0.95, 1.22, 2.42, 'upper_sofa');
+    }
+
+    // =========================================================================
+    // 6. TOP FLOOR — SECOND DOG BED FOR RUSTY (round cushioned bed + blanket + toy)
+    //    Placed at (0.04, UPPER_FLOOR_Y, -3.88) beside the survivor's upper bed
+    // =========================================================================
+    {
+      const rx = 0.04, rz = -3.88;
+      // Round bolster rim + soft inner cushion pad
+      add(new THREE.TorusGeometry(0.32, 0.085, 10, 20), std(0x5c4033, 0.94), rx, U + 0.085, rz, Math.PI / 2, 0, 0);
+      add(new THREE.CylinderGeometry(0.29, 0.30, 0.08, 16), std(0xc98a4b, 0.92), rx, U + 0.04, rz);
+      // Soft folded blanket tucked inside
+      add(new RoundedBoxGeometry(0.34, 0.038, 0.28, 2, 0.015), plaid, rx - 0.03, U + 0.095, rz + 0.04, 0, 0.42, 0);
+      // Squeaky rubber ball + chew bone toy
+      add(new THREE.SphereGeometry(0.042, 10, 8), std(0xe65100, 0.65), rx + 0.18, U + 0.11, rz + 0.12);
+      const boneMat = std(0xf1e7d0, 0.8);
+      add(new THREE.CylinderGeometry(0.015, 0.015, 0.11, 6), boneMat, rx - 0.16, U + 0.10, rz + 0.14, 0, 0.5, Math.PI / 2);
+
+      this._addCollider(rx - 0.32, rx + 0.32, U, U + 0.22, rz - 0.32, rz + 0.32, 'upper_dog_bed');
+    }
+
+    // =========================================================================
+    // 7. HOMEY DECORATIONS (both floors, tasteful, not cluttered, NO self-glow)
+    // =========================================================================
+    // 7a. Framed wall pictures (upper bed wall + above lower computer desk)
+    const addFramedArt = (x, y, z, ry, pw, ph, drawFn) => {
+      const grp = new THREE.Group();
+      grp.position.set(x, y, z);
+      grp.rotation.y = ry;
+      add(new THREE.BoxGeometry(pw + 0.05, ph + 0.05, 0.028), darkWood, 0, 0, 0, 0, 0, 0, grp);
+      const artTex = makeCanvasTex(128, Math.round((128 * ph) / pw), drawFn);
+      add(new THREE.PlaneGeometry(pw, ph), new THREE.MeshStandardMaterial({ map: artTex, roughness: 0.78 }), 0, 0, 0.016, 0, 0, 0, grp);
+      this.group.add(grp);
+    };
+    addFramedArt(-1.08, U + 1.24, -4.24, 0, 0.48, 0.34, (g, w, h) => {
+      const sky = g.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, '#3a5f7d'); sky.addColorStop(1, '#e8b87d');
+      g.fillStyle = sky; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#334d3d';
+      g.beginPath(); g.moveTo(0, h); g.lineTo(w * 0.28, h * 0.42); g.lineTo(w * 0.58, h * 0.75); g.lineTo(w * 0.82, h * 0.38); g.lineTo(w, h); g.fill();
+    });
+    addFramedArt(-0.58, L + 1.48, 0.715, 0, 0.36, 0.26, (g, w, h) => {
+      g.fillStyle = '#e8dcc4'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#5c7a52'; g.fillRect(0, h * 0.62, w, h * 0.38);
+      g.fillStyle = '#8b4a2b'; g.fillRect(w * 0.36, h * 0.42, w * 0.28, h * 0.22);
+      g.fillStyle = '#5c2c18'; g.beginPath(); g.moveTo(w * 0.32, h * 0.42); g.lineTo(w * 0.5, h * 0.24); g.lineTo(w * 0.68, h * 0.42); g.fill();
+    });
+
+    // 7b. Woven rugs (upper bedroom area + lower computer desk area)
+    const rugTex = makeCanvasTex(128, 96, (g, w, h) => {
+      g.fillStyle = '#6f3222'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#d9b882'; g.lineWidth = 6; g.strokeRect(8, 8, w - 16, h - 16);
+      g.strokeStyle = '#2d595e'; g.lineWidth = 3; g.strokeRect(18, 18, w - 36, h - 36);
+    });
+    const rugMat = new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.95 });
+    add(new THREE.PlaneGeometry(0.68, 1.10), rugMat, -0.14, U + 0.013, -2.92, -Math.PI / 2);
+    add(new THREE.PlaneGeometry(0.74, 0.62), rugMat, -0.58, L + 0.013, 1.32, -Math.PI / 2);
+
+    // 7c. Upper-deck wall bookshelf with books (above/beside upper bed on left wall)
+    {
+      const sx = -1.58, sy = U + 1.18, sz = -3.30;
+      add(new THREE.BoxGeometry(0.20, 0.035, 0.96), wood, sx, sy, sz);
+      add(new THREE.BoxGeometry(0.20, 0.035, 0.96), wood, sx, sy + 0.34, sz);
+      const bCols = [0x991b1b, 0x1e40af, 0x166534, 0xb45309, 0x6b21a8, 0x0f766e, 0x854d0e];
+      const bMats = bCols.map((c) => std(c, 0.86));
+      for (let i = 0; i < 9; i++) {
+        const bh = 0.19 + (i % 3) * 0.03;
+        add(new THREE.BoxGeometry(0.14, bh, 0.055), bMats[i % bMats.length], sx + 0.01, sy + 0.02 + bh / 2, sz - 0.36 + i * 0.088);
+      }
+    }
+
+    // 7d. Potted plant & blanket basket beside the upper sofa
+    {
+      const px = -0.34, pz = 2.66;
+      add(new THREE.CylinderGeometry(0.12, 0.095, 0.22, 10), ceramicPot, px, U + 0.11, pz);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        add(new THREE.IcosahedronGeometry(0.085, 0), i % 2 ? leafA : leafB, px + Math.cos(a) * 0.07, U + 0.28 + (i % 2) * 0.05, pz + Math.sin(a) * 0.07);
+      }
+      this._addCollider(px - 0.15, px + 0.15, U, U + 0.45, pz - 0.15, pz + 0.15);
+
+      const bx = -0.02, bz = 2.66;
+      add(new THREE.CylinderGeometry(0.16, 0.13, 0.26, 12, 1, true), std(0xb08a55, 0.95), bx, U + 0.13, bz);
+      add(new THREE.CylinderGeometry(0.055, 0.055, 0.24, 8), plaid, bx - 0.04, U + 0.28, bz, 0.25, 0, Math.PI / 2 - 0.3);
+      add(new THREE.CylinderGeometry(0.055, 0.055, 0.22, 8), std(0xe9dcc3, 0.95), bx + 0.05, U + 0.29, bz + 0.03, -0.25, 0, Math.PI / 2 + 0.35);
+      this._addCollider(bx - 0.18, bx + 0.18, U, U + 0.38, bz - 0.18, bz + 0.18);
+    }
+
+    // 7e. Vintage wall clock on the lower deck (right wall near TV/lounge)
+    {
+      const clk = new THREE.Group();
+      clk.position.set(1.66, L + 1.58, -1.78);
+      clk.rotation.y = -Math.PI / 2;
+      add(new THREE.CylinderGeometry(0.12, 0.12, 0.028, 18).rotateX(Math.PI / 2), darkWood, 0, 0, 0, 0, 0, 0, clk);
+      const clkTex = makeCanvasTex(64, 64, (g) => {
+        g.fillStyle = '#f5ecd9'; g.fillRect(0, 0, 64, 64);
+        g.fillStyle = '#2b1d10';
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          g.fillRect(32 + Math.sin(a) * 24 - 1.5, 32 - Math.cos(a) * 24 - 1.5, 3, 3);
+        }
+        g.strokeStyle = '#1f140a'; g.lineWidth = 3;
+        g.beginPath(); g.moveTo(32, 32); g.lineTo(32, 16); g.stroke();
+        g.lineWidth = 2;
+        g.beginPath(); g.moveTo(32, 32); g.lineTo(44, 36); g.stroke();
+      });
+      add(new THREE.CircleGeometry(0.10, 18), new THREE.MeshStandardMaterial({ map: clkTex, roughness: 0.7 }), 0, 0, 0.016, 0, 0, 0, clk);
+      this.group.add(clk);
+    }
+
+    // 7f. Decorative indoor string/fairy lights (warm amber glass bulbs, NO emissive!)
+    {
+      const wireMat = std(0x1f2428, 0.85, 0.2);
+      const warmBulbMat = std(0xf5c869, 0.22, 0.12);
+      const addString = (x0, y0, z0, x1, y1, z1, count = 8) => {
+        const pts = [];
+        for (let i = 0; i <= count; i++) {
+          const t = i / count;
+          const sag = Math.sin(t * Math.PI) * 0.12;
+          pts.push(new THREE.Vector3(
+            x0 + (x1 - x0) * t,
+            y0 + (y1 - y0) * t - sag,
+            z0 + (z1 - z0) * t
+          ));
+        }
+        const curve = new THREE.CatmullRomCurve3(pts);
+        add(new THREE.TubeGeometry(curve, count * 3, 0.005, 4, false), wireMat, 0, 0, 0);
+        for (let i = 1; i < count; i++) {
+          add(new THREE.SphereGeometry(0.018, 6, 5), warmBulbMat, pts[i].x, pts[i].y - 0.022, pts[i].z);
+        }
+      };
+      // Lower deck: along top of wooden partition above computer desk
+      addString(-1.62, L + 1.96, 0.72, -0.05, L + 1.96, 0.72, 7);
+      // Upper deck: along front wall above upper bed & dog bed
+      addString(-1.62, U + 1.72, -4.22, 0.30, U + 1.72, -4.22, 8);
+    }
   }
 
   // Slimmer tank (owner request): scale the interior on X and keep collisions/interactions in step.
@@ -908,21 +1650,6 @@ export class TankInterior {
     const glassMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), glassMat);
     g.add(glassMesh);
 
-    // r18: outward-only dark privacy tint skin (invisible from inside, smoky reflective from outside).
-    // Local +Z rotates to (sin(rotY), 0, cos(rotY)); dot with (x, 0, z) < 0 means +Z faces inward
-    // and -Z (BackSide) faces outward. Flip by PI if a window ever has +Z facing outward.
-    const tintMat = id === 'windshield' ? this._mats.windshieldTint : this._mats.windowTint;
-    const tintMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), tintMat);
-    const localPlusZOutward = Math.sin(rotY) * x + Math.cos(rotY) * z > 0;
-    if (localPlusZOutward) {
-      tintMesh.rotation.y = Math.PI;
-      tintMesh.position.z = 0.004;
-    } else {
-      tintMesh.position.z = -0.004;
-    }
-    tintMesh.renderOrder = 2;
-    g.add(tintMesh);
-
     // Weather-reactive frost border overlay
     const frostMat = new THREE.MeshBasicMaterial({
       map: this.textures.windowFrost,
@@ -965,6 +1692,23 @@ export class TankInterior {
     gs.rotation.y = rotY;
     this.shellGroup.add(gs);
 
+    // r20: outward-only dark smoked privacy glass lives on shellGroup so it stays visible in ALL
+    // outside views (chase/orbit + on-foot) and ALL quality presets including 'low'.
+    // Local +Z rotates to (sin(rotY), 0, cos(rotY)); FrontSide (+Z) is oriented outward so it is
+    // 100% back-face culled (clear) from inside and glossy/opaque from outside.
+    const tintMat = id === 'windshield' ? this._mats.windshieldTint : this._mats.windowTint;
+    const tintW = w + (id === 'windshield' ? 0.14 : 0.04);
+    const tintH = h + 0.04;
+    const tintMesh = new THREE.Mesh(new THREE.PlaneGeometry(tintW, tintH), tintMat);
+    const localPlusZOutward = Math.sin(rotY) * x + Math.cos(rotY) * z > 0;
+    if (localPlusZOutward) {
+      tintMesh.position.z = 0.024;
+    } else {
+      tintMesh.rotation.y = Math.PI;
+      tintMesh.position.z = -0.024;
+    }
+    gs.add(tintMesh);
+
     const topBar = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.08, 0.10), frameMat);
     topBar.position.y = h / 2;
     gs.add(topBar);
@@ -999,10 +1743,11 @@ export class TankInterior {
       metalness: 0.72,
     });
     const shutterMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, h, 0.04), shutterMat);
-    shutterMesh.position.set(0, h / 2, -0.03);
+    shutterMesh.position.set(0, h / 2, -0.038);
     shutterMesh.scale.y = 0.04;
     shutterMesh.visible = false;
-    g.add(shutterMesh);
+    shutterMesh.userData.noMerge = true;
+    gs.add(shutterMesh);
 
     this.group.add(g);
 
@@ -2162,19 +2907,26 @@ export class TankInterior {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    // Owner r9/r18/r19: conservatory glass matches the outward-only opaque dark privacy tint
-    // (BackSide = only seen from outside, since every pod pane's normal faces in).
+    // r20: conservatory outer privacy tint glass lives on shellGroup (always visible on all quality
+    // presets including 'low' in chase view). FrontSide (+Z) faces outward so inside stays clear.
     const outerGlassMat = this._mats.windowTint;
-    const addOuterSkin = (pane) => {
-      const skin = new THREE.Mesh(pane.geometry, outerGlassMat);
-      skin.position.copy(pane.position);
-      skin.rotation.copy(pane.rotation);
-      skin.translateZ(-0.004); // 4 mm outward along BackSide normal to prevent z-fighting with inner glassMat
-      skin.renderOrder = 2;
-      this.group.add(skin);
+    const addOuterSkin = (geo, x, y, z, rx, ry, rz) => {
+      const skin = new THREE.Mesh(geo, outerGlassMat);
+      skin.position.set(x, y, z);
+      skin.rotation.set(rx, ry, rz);
+      skin.translateZ(0.02); // 2 cm outward along FrontSide normal to prevent z-fighting with inner glassMat
+      this.shellGroup.add(skin);
       if (!this.podOuterGlass) this.podOuterGlass = [];
       this.podOuterGlass.push(skin);
       return skin;
+    };
+    const addShellBox = (w, h, d, x, y, z, mat) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      this.shellGroup.add(m);
+      return m;
     };
 
     // =========================================================================
@@ -2193,14 +2945,14 @@ export class TankInterior {
       const shutterMat = new THREE.MeshStandardMaterial({ map: this.textures.shutterSteel, roughness: 0.6, metalness: 0.7 });
       const _podStart = this.group.children.length;
 
-      // Armoured steel base coaming around roof pod
-      this._addBox(podW + 0.08, 0.24, 0.08, podCX, podBaseY + 0.12, podCZ - podL / 2, trimMat, false);
-      this._addBox(podW + 0.08, 0.24, 0.08, podCX, podBaseY + 0.12, podCZ + podL / 2, trimMat, false);
-      this._addBox(0.08, 0.24, podL, podCX - podW / 2, podBaseY + 0.12, podCZ, trimMat, false);
-      this._addBox(0.08, 0.24, podL, podCX + podW / 2, podBaseY + 0.12, podCZ, trimMat, false);
+      // Armoured steel base coaming around roof pod (on shellGroup so always visible from outside)
+      addShellBox(podW + 0.08, 0.24, 0.08, podCX, podBaseY + 0.12, podCZ - podL / 2, trimMat);
+      addShellBox(podW + 0.08, 0.24, 0.08, podCX, podBaseY + 0.12, podCZ + podL / 2, trimMat);
+      addShellBox(0.08, 0.24, podL, podCX - podW / 2, podBaseY + 0.12, podCZ, trimMat);
+      addShellBox(0.08, 0.24, podL, podCX + podW / 2, podBaseY + 0.12, podCZ, trimMat);
 
       // Rear solid armoured wall of pod (z = -1.85, height 1.12m)
-      this._addBox(podW, 1.12, 0.08, podCX, podBaseY + 0.56, podCZ + podL / 2, trimMat, false);
+      addShellBox(podW, 1.12, 0.08, podCX, podBaseY + 0.56, podCZ + podL / 2, trimMat);
 
       // Sloped armoured glass roof (low-profile aerodynamic slope toward front!)
       const slopeLen = 2.06;
@@ -2209,43 +2961,45 @@ export class TankInterior {
       podRoofGlass.position.set(podCX, podBaseY + 0.96, podCZ);
       podRoofGlass.rotation.x = Math.PI / 2 - slopeAngle;
       this.group.add(podRoofGlass);
-      addOuterSkin(podRoofGlass);
+      addOuterSkin(new THREE.PlaneGeometry(podW + 0.04, slopeLen + 0.04), podCX, podBaseY + 0.96, podCZ, -Math.PI / 2 - slopeAngle, 0, 0);
 
-      // Exterior reinforced steel bars on sloped roof glass
+      // Exterior reinforced steel bars on sloped roof glass (on shellGroup)
       for (let i = -2; i <= 2; i++) {
         const bar = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.032, slopeLen), barMat);
         bar.position.set(podCX + i * 0.36, podBaseY + 1.00, podCZ);
         bar.rotation.x = -slopeAngle;
-        this.group.add(bar);
+        this.shellGroup.add(bar);
       }
       for (const bz of [-0.62, 0.0, 0.62]) {
         const cross = new THREE.Mesh(new THREE.BoxGeometry(podW + 0.06, 0.032, 0.032), barMat);
         cross.position.set(podCX, podBaseY + 1.00 + bz * Math.sin(slopeAngle), podCZ + bz * Math.cos(slopeAngle));
-        this.group.add(cross);
+        this.shellGroup.add(cross);
       }
 
       // Roof pod blast shutter (covers sloped roof glass when shuttersClosed)
       const podRoofShutter = new THREE.Mesh(new THREE.BoxGeometry(podW + 0.04, 0.04, slopeLen), shutterMat);
-      podRoofShutter.position.set(podCX, podBaseY + 0.98, podCZ);
+      podRoofShutter.position.set(podCX, podBaseY + 0.99, podCZ);
       podRoofShutter.rotation.x = -slopeAngle;
       podRoofShutter.visible = false;
-      this.group.add(podRoofShutter);
+      podRoofShutter.userData.noMerge = true;
+      this.shellGroup.add(podRoofShutter);
       this.podShutters.push(podRoofShutter);
 
       // Front sloped glass + bars + shutter
       const podFrontGlass = new THREE.Mesh(new THREE.PlaneGeometry(podW, 0.72), glassMat);
       podFrontGlass.position.set(podCX, podBaseY + 0.46, podCZ - podL / 2);
       this.group.add(podFrontGlass);
-      addOuterSkin(podFrontGlass);
+      addOuterSkin(new THREE.PlaneGeometry(podW + 0.04, 0.76), podCX, podBaseY + 0.46, podCZ - podL / 2, 0, Math.PI, 0);
       for (let i = -2; i <= 2; i++) {
         const fb = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.74, 6), barMat);
         fb.position.set(podCX + i * 0.35, podBaseY + 0.46, podCZ - podL / 2 - 0.04);
-        this.group.add(fb);
+        this.shellGroup.add(fb);
       }
       const podFrontShutter = new THREE.Mesh(new THREE.BoxGeometry(podW + 0.04, 0.74, 0.04), shutterMat);
-      podFrontShutter.position.set(podCX, podBaseY + 0.46, podCZ - podL / 2 - 0.02);
+      podFrontShutter.position.set(podCX, podBaseY + 0.46, podCZ - podL / 2 - 0.025);
       podFrontShutter.visible = false;
-      this.group.add(podFrontShutter);
+      podFrontShutter.userData.noMerge = true;
+      this.shellGroup.add(podFrontShutter);
       this.podShutters.push(podFrontShutter);
 
       // Side glass panels (left & right of pod) + reinforced bars + shutters
@@ -2255,30 +3009,31 @@ export class TankInterior {
         sideG.position.set(gx, podBaseY + 0.56, podCZ);
         sideG.rotation.y = sx < 0 ? Math.PI / 2 : -Math.PI / 2;
         this.group.add(sideG);
-        addOuterSkin(sideG);
+        addOuterSkin(new THREE.PlaneGeometry(podL + 0.04, 0.92), gx, podBaseY + 0.56, podCZ, 0, sx < 0 ? -Math.PI / 2 : Math.PI / 2, 0);
         for (let k = -2; k <= 2; k++) {
           const sb = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.90, 6), barMat);
           sb.position.set(gx + sx * 0.04, podBaseY + 0.56, podCZ + k * 0.42);
-          this.group.add(sb);
+          this.shellGroup.add(sb);
         }
         const sideCross = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, podL), barMat);
         sideCross.position.set(gx + sx * 0.04, podBaseY + 0.56, podCZ);
-        this.group.add(sideCross);
+        this.shellGroup.add(sideCross);
 
         const sShut = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.90, podL), shutterMat);
-        sShut.position.set(gx + sx * 0.02, podBaseY + 0.56, podCZ);
+        sShut.position.set(gx + sx * 0.025, podBaseY + 0.56, podCZ);
         sShut.visible = false;
-        this.group.add(sShut);
+        sShut.userData.noMerge = true;
+        this.shellGroup.add(sShut);
         this.podShutters.push(sShut);
       }
 
       // Corner structural steel ribs of the compact greenhouse pod
       for (const cx of [podCX - podW / 2, podCX + podW / 2]) {
-        this._addBox(0.07, 0.80, 0.07, cx, podBaseY + 0.40, podCZ - podL / 2, trimMat, false);
-        this._addBox(0.07, 1.16, 0.07, cx, podBaseY + 0.58, podCZ + podL / 2, trimMat, false);
+        addShellBox(0.07, 0.80, 0.07, cx, podBaseY + 0.40, podCZ - podL / 2, trimMat);
+        addShellBox(0.07, 1.16, 0.07, cx, podBaseY + 0.58, podCZ + podL / 2, trimMat);
       }
 
-      // Pod shell (frame, bars, glass, shutters) is part of the exterior: keep it visible from outside
+      // Pod inner glass stays unmerged inside group (outer shell & tint live on shellGroup)
       this.podExterior = this.group.children.slice(_podStart);
 
       // Overhead grow lamp inside compact pod (backed up by solar array + reactor)
@@ -3129,6 +3884,7 @@ export class TankInterior {
   _removeSelfGlow() {
     const keep = new Set(this.practicalLights.map((pl) => pl.bulbMat));
     if (this.growLampBarMat) keep.add(this.growLampBarMat);
+    for (const m of this._softGlowMats || []) keep.add(m);
     const swap = new Map();
     const fix = (m) => {
       if (!m || keep.has(m)) return m;
@@ -3304,6 +4060,12 @@ export class TankInterior {
     this.showerSteamTimer = 5.0;
   }
 
+  toggleBBQ() {
+    this.bbqLit = !this.bbqLit;
+    if (this.bbqGlowMesh) this.bbqGlowMesh.visible = this.bbqLit;
+    return this.bbqLit;
+  }
+
   update(dt, tank, state, nextPOI, weather, tempC, dayFraction, player = null) {
     // Animate START/STOP lever
     const targetLeverRot = tank.targetMoving ? -0.45 : 0.45;
@@ -3477,6 +4239,37 @@ export class TankInterior {
       }
     } else {
       for (const sp of this.showerSteam) sp.mesh.material.opacity = 0;
+    }
+
+    // r20b: Roof BBQ gentle smoke & coal glow pulse
+    if (this.bbqLit) {
+      if (this.bbqGlowMesh) {
+        this.bbqGlowMesh.visible = true;
+        this.bbqGlowMesh.material.emissiveIntensity = 1.65 + Math.sin(t * 4.5) * 0.35;
+      }
+      for (const p of this.bbqSmoke) {
+        p.phase = (p.phase + dt * 0.32) % 1;
+        p.mesh.visible = true;
+        p.mesh.position.set(
+          p.baseX + Math.sin(t * 1.6 + p.phase * 5.0) * 0.08,
+          p.baseY + p.phase * 1.15,
+          p.baseZ + p.phase * (0.18 + speedFrac * 0.75)
+        );
+        const sc = (0.55 + p.phase * 1.45) * p.mesh.userData.base;
+        p.mesh.scale.set(sc, sc, 1);
+        p.mesh.material.opacity = Math.sin(p.phase * Math.PI) * 0.24;
+      }
+    } else if (this.bbqSmoke.length) {
+      if (this.bbqGlowMesh) this.bbqGlowMesh.visible = false;
+      for (const p of this.bbqSmoke) p.mesh.visible = false;
+    }
+
+    // r20b: Roof parasol folds when driving, opens when stopped
+    if (this.parasolCanopy) {
+      const wantOpen = tank.isStopped() ? 1 : 0;
+      this._parasolOpen += (wantOpen - this._parasolOpen) * Math.min(1, dt * 3.0);
+      const o = this._parasolOpen;
+      this.parasolCanopy.scale.set(0.16 + 0.84 * o, 1.55 - 0.55 * o, 0.16 + 0.84 * o);
     }
 
     // Update dashboard, water gauge & map table canvas ~4 times/sec

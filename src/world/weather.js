@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 
+export const WEATHER_PACE = 2; // Multiplier for dynamic cadence, warning lead, and extreme phase durations
+export const DEFAULT_TRANSITION_DURATION = 52; // Seconds to crossfade between dynamic weather states (45–60 s)
+export const MANUAL_TRANSITION_DURATION = 5; // Seconds to crossfade when picked manually in Weather panel
+
 export const EXTREME_WEATHERS = [
   'hurricane',
   'derecho',
@@ -556,11 +560,82 @@ export const TERRAIN_EXTREME_POOLS = {
   grassland: ['tornado_outbreak', 'derecho', 'firestorm', 'hurricane'],
 };
 
-export function pickDynamicWeatherForTerrain(theme) {
+const WEATHER_SEVERITY = {
+  clear: 0,
+  fog: 1,
+  heatwave: 1,
+  snow: 2,
+  rain: 2,
+  acid_rain: 2.5,
+  ashfall: 2.5,
+  radioactive: 2.5,
+  hail: 3,
+  sandstorm: 3,
+  blizzard: 3.5,
+  thunderstorm: 3.5,
+  tornado: 4.5,
+  hurricane: 5,
+  derecho: 4.5,
+  tornado_outbreak: 5,
+  ice_storm: 4.5,
+  firestorm: 4.5,
+  haboob: 4.5,
+  monsoon_flood: 4.5,
+  eruption: 5,
+};
+
+function getParticleKind(type) {
+  const p = WEATHER_PROFILES[type];
+  if (!p || !p.hasParticles || p.count <= 0) return 'none';
+  if (p.isRainy && !p.bounces) return 'rain_streaks';
+  if (p.isRainy && p.bounces) return 'rain_hail';
+  if (type === 'snow' || type === 'blizzard') return 'snow';
+  if (type === 'heatwave' || type === 'firestorm') return 'ember_heat';
+  if (type === 'fog') return 'fog_mote';
+  return 'dust_ash';
+}
+
+function smoothstep01(x) {
+  const c = Math.max(0, Math.min(1, x));
+  return c * c * (3 - 2 * c);
+}
+
+export function pickDynamicWeatherForTerrain(theme, currentWeather = null) {
   const pool = TERRAIN_WEATHER_POOLS[theme] || TERRAIN_WEATHER_POOLS.polar;
   const filtered = pool.filter((w) => w !== 'tornado');
-  if (pool.includes('tornado') && Math.random() < 0.08) return 'tornado';
-  return filtered[Math.floor(Math.random() * filtered.length)] || 'clear';
+  const candidates =
+    currentWeather && filtered.length > 1 ? filtered.filter((w) => w !== currentWeather) : filtered;
+
+  if (
+    pool.includes('tornado') &&
+    currentWeather !== 'tornado' &&
+    currentWeather !== 'clear' &&
+    Math.random() < 0.08
+  ) {
+    return 'tornado';
+  }
+
+  if (!candidates.length) return 'clear';
+  if (!currentWeather || WEATHER_SEVERITY[currentWeather] === undefined) {
+    return candidates[Math.floor(Math.random() * candidates.length)] || 'clear';
+  }
+
+  // Prefer gentle steps in severity (e.g. clear -> fog -> rain -> thunderstorm)
+  const curSev = WEATHER_SEVERITY[currentWeather];
+  let totalWeight = 0;
+  const weights = candidates.map((w) => {
+    const sev = WEATHER_SEVERITY[w] ?? 1.5;
+    const dist = Math.max(0.75, Math.abs(sev - curSev));
+    const weight = 1 / (0.25 + dist * dist * 1.6);
+    totalWeight += weight;
+    return weight;
+  });
+  let r = Math.random() * totalWeight;
+  for (let i = 0; i < candidates.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return candidates[i];
+  }
+  return candidates[candidates.length - 1] || 'clear';
 }
 
 export function pickExtremeWeatherForTerrain(theme) {
@@ -623,7 +698,7 @@ export class WeatherSystem {
     this.mode = this.config.weather || 'blizzard';
     const initTheme = this.config.terrain === 'mixed' ? 'polar' : (this.config.terrain || 'polar');
     this.current = this.mode === 'dynamic' ? pickDynamicWeatherForTerrain(initTheme) : this.mode;
-    this.dynamicTimer = 180;
+    this.dynamicTimer = 180 * WEATHER_PACE;
 
     // Extreme event configuration & lifecycle
     this.extremeEventsMode = this.config.extremeEvents || 'occasional'; // 'off' | 'occasional' | 'frequent'
@@ -631,10 +706,29 @@ export class WeatherSystem {
     this.hurricaneCat = this._resolveHurricaneCat(this.configuredHurricaneCat);
     this.phase = EXTREME_WEATHERS.includes(this.current) ? 'peak' : 'normal';
     this.phaseTimer = 0;
-    this.phaseDuration = 55;
+    this.phaseDuration = 55 * WEATHER_PACE;
     this.extremeScheduleTimer = this._nextExtremeDelay();
     this.pendingExtreme = null;
     this.warningSent = false;
+
+    // Smooth crossfade transition state
+    this._tmpColA = new THREE.Color();
+    this._tmpColB = new THREE.Color();
+    this.transition = {
+      active: false,
+      fromType: this.current,
+      toType: this.current,
+      fromPhase: this.phase,
+      toPhase: this.phase,
+      fromCat: this.hurricaneCat,
+      toCat: this.hurricaneCat,
+      elapsed: 0,
+      duration: 0,
+      rawT: 1,
+      t: 1,
+      fromSnapshot: null,
+    };
+    this._blendedState = null;
 
     // Live meteorological telemetry
     this.windVec = new THREE.Vector3(10, 0, 5);
@@ -977,8 +1071,8 @@ export class WeatherSystem {
 
   _nextExtremeDelay() {
     if (this.extremeEventsMode === 'off') return 999999;
-    if (this.extremeEventsMode === 'frequent') return 75 + Math.random() * 60;
-    return 180 + Math.random() * 140; // occasional
+    if (this.extremeEventsMode === 'frequent') return (75 + Math.random() * 60) * WEATHER_PACE;
+    return (180 + Math.random() * 140) * WEATHER_PACE; // occasional
   }
 
   _buildHurricaneWall() {
@@ -1433,7 +1527,9 @@ export class WeatherSystem {
     this.extremeScheduleTimer = this._nextExtremeDelay();
   }
 
-  setExtremePhase(phase, cat = null) {
+  setExtremePhase(phase, cat = null, options = null) {
+    const prevPhase = this.phase;
+    const prevCat = this.hurricaneCat;
     if (cat !== null && cat !== undefined) {
       this.hurricaneCat = Math.max(1, Math.min(5, Number(cat) || 5));
     }
@@ -1445,133 +1541,493 @@ export class WeatherSystem {
     } else {
       this.aftermathRainbow = 0;
     }
-    this.applyProfile();
+
+    // If we are already mid-transition into this exact phase (e.g. WorldPanel setWeather + setExtremePhase),
+    // keep the active transition running and just update the target category.
+    if (this.transition.active && this.transition.toType === this.current && this.transition.toPhase === phase) {
+      this.transition.toCat = this.hurricaneCat;
+      this._refreshBlendedState();
+      this._applyBlendedVisuals();
+      return;
+    }
+
+    const duration =
+      options && options.instant
+        ? 0
+        : options && typeof options.duration === 'number'
+        ? options.duration
+        : prevPhase === phase && prevCat === this.hurricaneCat
+        ? 0
+        : Math.min(18, Math.max(6, this.phaseDuration * 0.3));
+    this._beginTransition(this.current, this.phase, this.hurricaneCat, duration);
   }
 
-  setWeather(type, phaseOverride = null) {
+  setWeather(type, phaseOverride = null, options = null) {
     if (!WEATHER_PROFILES[type]) return;
-    this.current = type;
-    if (type === 'hurricane') {
-      this.hurricaneCat = this._resolveHurricaneCat(this.configuredHurricaneCat);
-    }
+    const prevType = this.current;
+    const prevPhase = this.phase;
+    const prevCat = this.hurricaneCat;
+
+    const nextCat =
+      type === 'hurricane'
+        ? this._resolveHurricaneCat(this.configuredHurricaneCat)
+        : this.hurricaneCat;
+    let nextPhase = 'normal';
+    let nextPhaseDuration = this.phaseDuration;
     if (EXTREME_WEATHERS.includes(type)) {
-      this.phase = phaseOverride || 'peak';
+      nextPhase = phaseOverride || 'peak';
+      nextPhaseDuration =
+        (nextPhase === 'buildup' ? 25 : nextPhase === 'eye' ? 18 : nextPhase === 'aftermath' ? 30 : 45) * WEATHER_PACE;
+    }
+
+    const isInstant = !!(options && (options.instant || options.duration === 0));
+    let duration = DEFAULT_TRANSITION_DURATION;
+    if (isInstant) {
+      duration = 0;
+    } else if (options && typeof options.duration === 'number') {
+      duration = Math.max(0, options.duration);
+    } else if (EXTREME_WEATHERS.includes(type) && nextPhase === 'buildup') {
+      duration = nextPhaseDuration;
+    } else if (prevType === type && prevPhase === nextPhase && prevCat === nextCat && !this.transition.active) {
+      duration = 0;
+    }
+
+    // Snapshot current effective visual state BEFORE mutating this.current/this.phase
+    const fromSnapshot = duration > 0 ? this._captureCurrentSnapshot() : null;
+
+    this.current = type;
+    this.hurricaneCat = nextCat;
+    this.phase = nextPhase;
+    if (EXTREME_WEATHERS.includes(type)) {
       this.phaseTimer = 0;
-      this.phaseDuration = this.phase === 'buildup' ? 25 : this.phase === 'eye' ? 18 : this.phase === 'aftermath' ? 30 : 45;
+      this.phaseDuration = nextPhaseDuration;
       this.aftermathRainbow = this.phase === 'aftermath' ? 1.0 : 0.0;
     } else {
-      this.phase = 'normal';
       this.aftermathRainbow = 0;
     }
+
     if (WEATHER_PROFILES[type].hasLightning) {
-      this.lightningCooldown = 1.6;
+      this.lightningCooldown = duration > 0 ? Math.max(this.lightningCooldown, 2.2) : 1.6;
     }
-    this.applyProfile();
+
+    this._beginTransition(this.current, this.phase, this.hurricaneCat, duration, fromSnapshot, prevType, prevPhase, prevCat);
   }
 
-  applyProfile() {
-    const p = this.getProfile();
-    const isRainy = !!p.isRainy;
-    const isEye = this.current === 'hurricane' && this.phase === 'eye';
-    const isAftermath = this.phase === 'aftermath';
-    const particleMult = isEye ? 0.08 : isAftermath ? 0.12 : this.phase === 'buildup' ? 0.55 : 1.0;
+  getTransitionState() {
+    const tr = this.transition;
+    return {
+      active: tr.active,
+      fromType: tr.fromType,
+      toType: tr.toType,
+      fromPhase: tr.fromPhase,
+      toPhase: tr.toPhase,
+      fromCat: tr.fromCat,
+      toCat: tr.toCat,
+      elapsed: tr.elapsed,
+      duration: tr.duration,
+      rawT: tr.rawT,
+      t: tr.t,
+    };
+  }
 
-    this.activeCount = Math.floor(Math.min(this.maxCount, p.count) * this.qualityScale * particleMult);
+  _lerpHex(hexA, hexB, t) {
+    this._tmpColA.setHex(hexA);
+    this._tmpColB.setHex(hexB);
+    this._tmpColA.lerp(this._tmpColB, t);
+    return this._tmpColA.getHex();
+  }
+
+  _computeRawState(type, phase, cat) {
+    const p = WEATHER_PROFILES[type] || WEATHER_PROFILES.blizzard;
+    const isRainy = !!p.isRainy;
+    const isEye = type === 'hurricane' && phase === 'eye';
+    const isAftermath = phase === 'aftermath';
+    const particleMult = isEye ? 0.08 : isAftermath ? 0.12 : phase === 'buildup' ? 0.55 : 1.0;
+
+    // Sky / fog / sun
+    let skyTint = p.skyTint || 0;
+    let fogTint = p.fogTint || p.skyTint || 0;
+    let skyTintStrength = 0;
+    let fogDensity = p.fogDensity;
+    let sunMult = p.sunMult || 1.0;
+
+    if (isEye) {
+      skyTint = 0x3b82f6;
+      fogTint = 0x6b8fb5;
+      skyTintStrength = 0.45;
+      fogDensity = 0.006;
+      sunMult = 1.05;
+    } else if (isAftermath) {
+      skyTint = 0xf59e56;
+      fogTint = 0xc28a6b;
+      skyTintStrength = 0.35;
+      fogDensity = 0.0065;
+      sunMult = 1.08;
+    } else if (phase === 'buildup') {
+      skyTint = p.skyTint || 0;
+      fogTint = p.fogTint || p.skyTint || 0;
+      skyTintStrength = skyTint ? (p.skyTintStrength || 0.5) * 0.55 : 0;
+      fogDensity = p.fogDensity * 0.6;
+      sunMult = Math.min(1, (p.sunMult || 0.5) + 0.3);
+    } else {
+      const catScale = type === 'hurricane' ? 0.7 + cat * 0.08 : 1.0;
+      const backMult = phase === 'backwall' ? 1.15 : 1.0;
+      skyTintStrength = skyTint ? Math.min(0.94, (p.skyTintStrength || 0) * catScale * backMult) : 0;
+      fogDensity = p.fogDensity * catScale * backMult;
+      sunMult = (p.sunMult || 1.0) / backMult;
+    }
+
+    // Particles (unscaled by qualityScale so setQuality works cleanly mid-transition)
+    const showPoints = p.hasParticles && !(isRainy && !p.bounces);
+    const basePointCount = showPoints ? Math.floor(Math.min(this.maxCount, p.count) * particleMult) : 0;
+    const pointOpacity = showPoints ? (!isEye && !isAftermath ? (isRainy ? 0.48 : 0.84) : 0.15) : 0;
+    const showStreaks = isRainy && !isEye && !isAftermath;
+    const baseStreakActive = showStreaks ? Math.floor(this.streakMax * (phase === 'buildup' ? 0.55 : 1.0)) : 0;
+    const streakOpacity = showStreaks ? (type === 'hurricane' || type === 'monsoon_flood' ? 0.50 : 0.36) : 0;
+
+    // Wind / weather intensity
+    const catWindScale = type === 'hurricane' ? [0, 0.56, 0.72, 0.88, 1.04, 1.22][cat] || 1.0 : 1.0;
+    const basePhaseMult =
+      phase === 'buildup' ? 0.72 : phase === 'eye' ? 0.14 : phase === 'backwall' ? 1.24 : phase === 'aftermath' ? 0.18 : 1.0;
+    const catBaroDrop = type === 'hurricane' ? (cat - 1) * 18 : 0;
+    const targetBaro = isAftermath
+      ? 1012
+      : isEye
+      ? Math.max(898, (p.baseBaro || 940) - catBaroDrop - 8)
+      : (p.baseBaro || 1010) - catBaroDrop * basePhaseMult;
+
+    let tempOffset = p.tempOffset;
+    if (isAftermath) tempOffset *= 0.25;
+    else if (phase === 'buildup') tempOffset *= 0.55;
+
+    const stormIntensity = EXTREME_WEATHERS.includes(type)
+      ? THREE.MathUtils.clamp(basePhaseMult * catWindScale, 0, 1.2)
+      : type === 'thunderstorm' || type === 'blizzard' || type === 'tornado'
+      ? 0.55
+      : 0.0;
+
+    const heatIntensity =
+      type === 'heatwave'
+        ? 0.6
+        : type === 'firestorm' && !isAftermath
+        ? 1.0
+        : type === 'eruption' && !isAftermath
+        ? 0.55
+        : 0.0;
+    const frostIntensity =
+      type === 'ice_storm' && !isAftermath ? 1.0 : type === 'blizzard' ? 0.55 : 0.0;
+
+    const driftOpacity =
+      !isAftermath && (type === 'blizzard' || type === 'ice_storm')
+        ? 0.56
+        : !isAftermath && type === 'snow'
+        ? 0.38
+        : !isAftermath
+        ? 0.24
+        : 0.0;
+
+    return {
+      type,
+      phase,
+      cat,
+      particleKind: isEye || isAftermath ? 'none' : getParticleKind(type),
+      basePointCount,
+      pointOpacity,
+      pointSize: p.size,
+      pointColor: p.color,
+      fallSpeed: p.fallSpeed,
+      baseStreakActive,
+      streakOpacity,
+      streakColor: p.color,
+      streakDt: type === 'hurricane' ? 0.052 : 0.036,
+      rainSheetsFactor: !!p.hasRainSheets && !isEye && !isAftermath ? 1.0 : 0.0,
+      hasDebris: !!p.hasDebris && !isEye && !isAftermath,
+      hasCars:
+        !!p.hasDebris &&
+        !isEye &&
+        !isAftermath &&
+        ((type === 'hurricane' && cat >= 4) || type === 'tornado_outbreak'),
+      hasLightning: !!p.hasLightning && !isEye && !isAftermath,
+      skyTint,
+      fogTint,
+      skyTintStrength,
+      fogDensity,
+      sunMult,
+      windX: p.windX * catWindScale,
+      windZ: p.windZ * catWindScale,
+      windStrength: p.windStrength * catWindScale,
+      baseWindMph: (p.baseWindMph || 18) * catWindScale,
+      basePhaseMult,
+      targetBaro,
+      tempOffset,
+      wetness: isAftermath ? 0.75 : p.wetness,
+      stormIntensity,
+      heatIntensity,
+      frostIntensity,
+      rainStreakFactor: showStreaks ? 1.0 : 0.0,
+      driftOpacity,
+      aftermathBlend: isAftermath ? 1.0 : 0.0,
+    };
+  }
+
+  _captureCurrentSnapshot() {
+    if (this._blendedState) return { ...this._blendedState };
+    return this._computeRawState(this.current, this.phase, this.hurricaneCat);
+  }
+
+  _blendStates(from, to, rawT) {
+    const t = smoothstep01(rawT);
+    const lerp = THREE.MathUtils.lerp;
+
+    // Sky / fog / sun
+    const fogDensity = lerp(from.fogDensity, to.fogDensity, t);
+    const sunMult = lerp(from.sunMult, to.sunMult, t);
+    const skyTintStrength = lerp(from.skyTintStrength, to.skyTintStrength, t);
+    let skyTint = 0;
+    let fogTint = 0;
+    if (from.skyTintStrength > 0.001 && to.skyTintStrength > 0.001) {
+      skyTint = this._lerpHex(from.skyTint, to.skyTint, t);
+      fogTint = this._lerpHex(from.fogTint, to.fogTint, t);
+    } else if (to.skyTintStrength > 0.001) {
+      skyTint = to.skyTint;
+      fogTint = to.fogTint;
+    } else if (from.skyTintStrength > 0.001) {
+      skyTint = from.skyTint;
+      fogTint = from.fogTint;
+    }
+
+    // Particles: if the particle type changes (e.g. rain -> snow, snow -> sandstorm),
+    // fade the old type completely out in [0..0.5] before fading the new type in over [0.5..1.0].
+    const differentType =
+      from.particleKind !== 'none' &&
+      to.particleKind !== 'none' &&
+      from.particleKind !== to.particleKind;
+
+    let basePointCount;
+    let pointOpacity;
+    let pointSize;
+    let pointColor;
+    let fallSpeed;
+    let baseStreakActive;
+    let streakOpacity;
+    let streakColor;
+    let streakDt;
+    let particleKind;
+
+    if (differentType) {
+      if (rawT < 0.5) {
+        const fadeOut = 1 - smoothstep01(rawT * 2);
+        basePointCount = Math.round(from.basePointCount * fadeOut);
+        pointOpacity = from.pointOpacity * fadeOut;
+        pointSize = from.pointSize;
+        pointColor = from.pointColor;
+        fallSpeed = from.fallSpeed;
+        baseStreakActive = Math.round(from.baseStreakActive * fadeOut);
+        streakOpacity = from.streakOpacity * fadeOut;
+        streakColor = from.streakColor;
+        streakDt = from.streakDt;
+        particleKind = from.particleKind;
+      } else {
+        const fadeIn = smoothstep01((rawT - 0.5) * 2);
+        basePointCount = Math.round(to.basePointCount * fadeIn);
+        pointOpacity = to.pointOpacity * fadeIn;
+        pointSize = to.pointSize;
+        pointColor = to.pointColor;
+        fallSpeed = to.fallSpeed;
+        baseStreakActive = Math.round(to.baseStreakActive * fadeIn);
+        streakOpacity = to.streakOpacity * fadeIn;
+        streakColor = to.streakColor;
+        streakDt = to.streakDt;
+        particleKind = to.particleKind;
+      }
+    } else {
+      basePointCount = Math.round(lerp(from.basePointCount, to.basePointCount, t));
+      pointOpacity = lerp(from.pointOpacity, to.pointOpacity, t);
+      if (from.basePointCount === 0 && to.basePointCount > 0) {
+        pointSize = to.pointSize;
+        pointColor = to.pointColor;
+        fallSpeed = to.fallSpeed;
+      } else if (to.basePointCount === 0 && from.basePointCount > 0) {
+        pointSize = from.pointSize;
+        pointColor = from.pointColor;
+        fallSpeed = from.fallSpeed;
+      } else {
+        pointSize = lerp(from.pointSize, to.pointSize, t);
+        pointColor = this._lerpHex(from.pointColor, to.pointColor, t);
+        fallSpeed = lerp(from.fallSpeed, to.fallSpeed, t);
+      }
+
+      baseStreakActive = Math.round(lerp(from.baseStreakActive, to.baseStreakActive, t));
+      streakOpacity = lerp(from.streakOpacity, to.streakOpacity, t);
+      if (from.baseStreakActive === 0 && to.baseStreakActive > 0) {
+        streakColor = to.streakColor;
+        streakDt = to.streakDt;
+      } else if (to.baseStreakActive === 0 && from.baseStreakActive > 0) {
+        streakColor = from.streakColor;
+        streakDt = from.streakDt;
+      } else {
+        streakColor = this._lerpHex(from.streakColor, to.streakColor, t);
+        streakDt = lerp(from.streakDt, to.streakDt, t);
+      }
+      particleKind = rawT < 0.5 ? from.particleKind : to.particleKind;
+    }
+
+    return {
+      type: to.type,
+      phase: to.phase,
+      cat: to.cat,
+      particleKind,
+      basePointCount,
+      pointOpacity,
+      pointSize,
+      pointColor,
+      fallSpeed,
+      baseStreakActive,
+      streakOpacity,
+      streakColor,
+      streakDt,
+      rainSheetsFactor: lerp(from.rainSheetsFactor, to.rainSheetsFactor, t),
+      hasDebris: rawT >= 0.5 ? to.hasDebris : from.hasDebris,
+      hasCars: rawT >= 0.5 ? to.hasCars : from.hasCars,
+      hasLightning: to.hasLightning,
+      skyTint,
+      fogTint,
+      skyTintStrength,
+      fogDensity,
+      sunMult,
+      windX: lerp(from.windX, to.windX, t),
+      windZ: lerp(from.windZ, to.windZ, t),
+      windStrength: lerp(from.windStrength, to.windStrength, t),
+      baseWindMph: lerp(from.baseWindMph, to.baseWindMph, t),
+      basePhaseMult: lerp(from.basePhaseMult, to.basePhaseMult, t),
+      targetBaro: lerp(from.targetBaro, to.targetBaro, t),
+      tempOffset: lerp(from.tempOffset, to.tempOffset, t),
+      wetness: lerp(from.wetness, to.wetness, t),
+      stormIntensity: lerp(from.stormIntensity, to.stormIntensity, t),
+      heatIntensity: lerp(from.heatIntensity, to.heatIntensity, t),
+      frostIntensity: lerp(from.frostIntensity, to.frostIntensity, t),
+      rainStreakFactor: lerp(from.rainStreakFactor, to.rainStreakFactor, t),
+      driftOpacity: lerp(from.driftOpacity, to.driftOpacity, t),
+      aftermathBlend: lerp(from.aftermathBlend, to.aftermathBlend, t),
+    };
+  }
+
+  _beginTransition(toType, toPhase, toCat, duration, preCapturedFrom = null, prevType = null, prevPhase = null, prevCat = null) {
+    const tr = this.transition;
+    if (duration <= 0) {
+      tr.active = false;
+      tr.fromType = toType;
+      tr.toType = toType;
+      tr.fromPhase = toPhase;
+      tr.toPhase = toPhase;
+      tr.fromCat = toCat;
+      tr.toCat = toCat;
+      tr.elapsed = 0;
+      tr.duration = 0;
+      tr.rawT = 1;
+      tr.t = 1;
+      tr.fromSnapshot = null;
+    } else {
+      tr.fromSnapshot = preCapturedFrom || this._captureCurrentSnapshot();
+      tr.active = true;
+      tr.fromType = prevType || tr.toType || this.current;
+      tr.toType = toType;
+      tr.fromPhase = prevPhase || tr.toPhase || this.phase;
+      tr.toPhase = toPhase;
+      tr.fromCat = prevCat != null ? prevCat : tr.toCat || this.hurricaneCat;
+      tr.toCat = toCat;
+      tr.elapsed = 0;
+      tr.duration = duration;
+      tr.rawT = 0;
+      tr.t = 0;
+    }
+    this._refreshBlendedState();
+    this._applyBlendedVisuals();
+  }
+
+  _refreshBlendedState() {
+    const toState = this._computeRawState(this.current, this.phase, this.hurricaneCat);
+    if (this.transition.active && this.transition.fromSnapshot) {
+      this._blendedState = this._blendStates(this.transition.fromSnapshot, toState, this.transition.rawT);
+    } else {
+      this._blendedState = toState;
+    }
+    return this._blendedState;
+  }
+
+  _applyBlendedVisuals() {
+    const s = this._blendedState || this._refreshBlendedState();
+    const tr = this.transition;
+    const isAftermath = this.phase === 'aftermath';
+    const showStructure = !tr.active || tr.t >= 0.15;
+
+    this.activeCount = Math.floor(s.basePointCount * this.qualityScale);
     this.geometry.setDrawRange(0, this.activeCount);
-    this.material.uniforms.uColor.value.setHex(p.color);
-    this.material.uniforms.uSize.value = p.size;
-    this.material.uniforms.uOpacity.value = p.hasParticles && !isEye && !isAftermath ? (isRainy ? 0.48 : 0.84) : 0.15;
-    // Pure rain uses thin motion-blurred streak lines only (no round blob point particles!)
-    this.points.visible = p.hasParticles && this.activeCount > 0 && !(isRainy && !p.bounces);
+    this.material.uniforms.uColor.value.setHex(s.pointColor);
+    this.material.uniforms.uSize.value = s.pointSize;
+    this.material.uniforms.uOpacity.value = s.pointOpacity;
+    this.points.visible = this.activeCount > 0 && s.pointOpacity > 0.005;
 
     // Tornadoes
-    this.tornadoFunnels[0].group.visible = (this.current === 'tornado' || this.current === 'tornado_outbreak') && !isAftermath;
-    this.tornadoFunnels[1].group.visible = this.current === 'tornado_outbreak' && !isAftermath;
-    this.tornadoFunnels[2].group.visible = this.current === 'tornado_outbreak' && !isAftermath;
+    const activeTornado =
+      (this.current === 'tornado' || this.current === 'tornado_outbreak') && !isAftermath && showStructure;
+    const activeOutbreak = this.current === 'tornado_outbreak' && !isAftermath && showStructure;
+    this.tornadoFunnels[0].group.visible = activeTornado;
+    this.tornadoFunnels[1].group.visible = activeOutbreak;
+    this.tornadoFunnels[2].group.visible = activeOutbreak;
 
     // Extreme 3D structures
-    this.hurricaneWallGroup.visible = this.current === 'hurricane' && !isAftermath;
-    this.derechoGroup.visible = this.current === 'derecho' && !isAftermath;
-    this.haboobGroup.visible = this.current === 'haboob' && !isAftermath;
-    this.firestormGroup.visible = this.current === 'firestorm' && !isAftermath;
-    this.eruptionGroup.visible = this.current === 'eruption' && !isAftermath;
-    this.aftermathGroup.visible = isAftermath;
+    this.hurricaneWallGroup.visible = this.current === 'hurricane' && !isAftermath && showStructure;
+    this.derechoGroup.visible = this.current === 'derecho' && !isAftermath && showStructure;
+    this.haboobGroup.visible = this.current === 'haboob' && !isAftermath && showStructure;
+    this.firestormGroup.visible = this.current === 'firestorm' && !isAftermath && showStructure;
+    this.eruptionGroup.visible = this.current === 'eruption' && !isAftermath && showStructure;
+    this.aftermathGroup.visible = s.aftermathBlend > 0.02;
 
     // Motion-blur rain streaks & rain sheets
-    const showStreaks = isRainy && !isEye && !isAftermath;
-    this.streakActive = showStreaks ? Math.floor(this.streakMax * this.qualityScale) : 0;
+    this.streakActive = Math.floor(s.baseStreakActive * this.qualityScale);
     this.streakGeo.setDrawRange(0, this.streakActive * 2);
-    this.streakMat.uniforms.uColor.value.setHex(p.color);
-    this.streakMat.uniforms.uOpacity.value = this.current === 'hurricane' || this.current === 'monsoon_flood' ? 0.50 : 0.36;
-    this.streakLines.visible = showStreaks && this.streakActive > 0;
+    this.streakMat.uniforms.uColor.value.setHex(s.streakColor);
+    this.streakMat.uniforms.uOpacity.value = s.streakOpacity;
+    this.streakLines.visible = this.streakActive > 0 && s.streakOpacity > 0.005;
 
-    this.rainSheetsGroup.visible = !!p.hasRainSheets && !isEye && !isAftermath && this.qualityScale >= 0.4;
+    this.rainSheetsGroup.visible = s.rainSheetsFactor > 0.02 && this.qualityScale >= 0.4;
     this.splashMesh.visible = false; // r13 owner: no raindrop splash rings on the ground
     this.splashMat.color.setHex(this.current === 'acid_rain' ? 0x9dff85 : 0xd0ecff);
 
     // Flying debris LOD
-    const showDebris = !!p.hasDebris && !isEye && !isAftermath;
-    this.sheetMesh.visible = showDebris;
-    this.barrelMesh.visible = showDebris;
-    const showCars =
-      showDebris &&
-      ((this.current === 'hurricane' && this.hurricaneCat >= 4) || this.current === 'tornado_outbreak');
-    this.carMesh.visible = showCars;
-    this.debrisTrails.visible = showDebris && this.qualityScale >= 0.5;
+    this.sheetMesh.visible = s.hasDebris;
+    this.barrelMesh.visible = s.hasDebris;
+    this.carMesh.visible = s.hasCars;
+    this.debrisTrails.visible = s.hasDebris && this.qualityScale >= 0.5;
+  }
+
+  applyProfile() {
+    this._refreshBlendedState();
+    this._applyBlendedVisuals();
   }
 
   getEffectiveSkyParams() {
-    const p = this.getProfile();
-    if (this.current === 'hurricane' && this.phase === 'eye') {
-      return {
-        skyTint: 0x3b82f6,
-        fogTint: 0x6b8fb5,
-        skyTintStrength: 0.45,
-        fogDensity: 0.006,
-        sunMult: 1.05,
-      };
-    }
-    if (this.phase === 'aftermath') {
-      return {
-        skyTint: 0xf59e56,
-        fogTint: 0xc28a6b,
-        skyTintStrength: 0.35,
-        fogDensity: 0.0065,
-        sunMult: 1.08,
-      };
-    }
-    if (this.phase === 'buildup') {
-      return {
-        skyTint: p.skyTint,
-        fogTint: p.fogTint,
-        skyTintStrength: (p.skyTintStrength || 0.5) * 0.55,
-        fogDensity: p.fogDensity * 0.6,
-        sunMult: Math.min(1, (p.sunMult || 0.5) + 0.3),
-      };
-    }
-    // Hurricane Cat 4-5 back wall is extra dark & intense
-    const catScale = this.current === 'hurricane' ? 0.7 + this.hurricaneCat * 0.08 : 1.0;
-    const backMult = this.phase === 'backwall' ? 1.15 : 1.0;
+    const s = this._blendedState || this._refreshBlendedState();
+    // Keep skyTint null when strength is ~0 so world.js's `skyTintStrength || 0.55` fallback never snaps
+    const hasTint = s.skyTint && s.skyTintStrength >= 0.001;
     return {
-      skyTint: p.skyTint,
-      fogTint: p.fogTint,
-      skyTintStrength: Math.min(0.94, (p.skyTintStrength || 0) * catScale * backMult),
-      fogDensity: p.fogDensity * catScale * backMult,
-      sunMult: (p.sunMult || 1.0) / backMult,
+      skyTint: hasTint ? s.skyTint : null,
+      fogTint: hasTint ? s.fogTint || s.skyTint : null,
+      skyTintStrength: hasTint ? s.skyTintStrength : 0,
+      fogDensity: s.fogDensity,
+      sunMult: s.sunMult,
     };
   }
 
   getTemperatureC(theme, dayFraction) {
-    const p = this.getProfile();
+    const s = this._blendedState || this._refreshBlendedState();
     let base = 4;
     // Earth journeys: real climate for the latitude/terrain, the setting adds a "nuclear winter"
     if (this.earthBaseC !== null && this.earthBaseC !== undefined) {
       const mod = this.config.temperature === 'extreme' ? -25 : this.config.temperature === 'cold' ? -10 : 0;
       const diurnalE = Math.sin((dayFraction - 0.25) * Math.PI * 2) * 5;
-      let offE = p.tempOffset;
-      if (this.phase === 'aftermath') offE *= 0.25;
-      else if (this.phase === 'buildup') offE *= 0.55;
-      return Math.round(this.earthBaseC + mod + offE * 0.5 + diurnalE);
+      return Math.round(this.earthBaseC + mod + s.tempOffset * 0.5 + diurnalE);
     }
     if (this.config.temperature === 'extreme') base = -42;
     else if (this.config.temperature === 'cold') base = -14;
@@ -1586,10 +2042,7 @@ export class WeatherSystem {
     else if (theme === 'ash') base -= 2;
 
     const diurnal = Math.sin((dayFraction - 0.25) * Math.PI * 2) * 6;
-    let offset = p.tempOffset;
-    if (this.phase === 'aftermath') offset *= 0.25;
-    else if (this.phase === 'buildup') offset *= 0.55;
-    return Math.round(base + offset + diurnal);
+    return Math.round(base + s.tempOffset + diurnal);
   }
 
   update(dt, anchorPos, theme, callbacks = null) {
@@ -1597,14 +2050,14 @@ export class WeatherSystem {
     if (this.mode === 'dynamic' && !EXTREME_WEATHERS.includes(this.current)) {
       this.dynamicTimer -= dt;
       if (this.dynamicTimer <= 0) {
-        this.dynamicTimer = 140 + Math.random() * 140;
-        this.setWeather(pickDynamicWeatherForTerrain(theme));
+        this.dynamicTimer = (140 + Math.random() * 140) * WEATHER_PACE;
+        this.setWeather(pickDynamicWeatherForTerrain(theme, this.current));
       }
     }
 
     if (this.extremeEventsMode !== 'off' && !EXTREME_WEATHERS.includes(this.current)) {
       this.extremeScheduleTimer -= dt;
-      if (this.extremeScheduleTimer <= 25 && !this.warningSent) {
+      if (this.extremeScheduleTimer <= 25 * WEATHER_PACE && !this.warningSent) {
         this.warningSent = true;
         this.pendingExtreme = pickExtremeWeatherForTerrain(theme);
         if (this.pendingExtreme === 'hurricane') {
@@ -1632,83 +2085,101 @@ export class WeatherSystem {
       this.phaseTimer += dt;
       if (this.phaseTimer >= this.phaseDuration) {
         this.phaseTimer = 0;
+        let phaseChanged = false;
         if (this.phase === 'buildup') {
           this.phase = 'peak';
-          this.phaseDuration = 45;
+          this.phaseDuration = 45 * WEATHER_PACE;
+          phaseChanged = true;
           if (callbacks && callbacks.onPhaseChange) callbacks.onPhaseChange(this.phase, this.current, this.hurricaneCat);
         } else if (this.phase === 'peak') {
           if (this.current === 'hurricane') {
             this.phase = 'eye';
-            this.phaseDuration = 18;
+            this.phaseDuration = 18 * WEATHER_PACE;
           } else {
             this.phase = 'aftermath';
-            this.phaseDuration = 28;
+            this.phaseDuration = 28 * WEATHER_PACE;
           }
+          phaseChanged = true;
           if (callbacks && callbacks.onPhaseChange) callbacks.onPhaseChange(this.phase, this.current, this.hurricaneCat);
         } else if (this.phase === 'eye') {
           this.phase = 'backwall';
-          this.phaseDuration = 38;
+          this.phaseDuration = 38 * WEATHER_PACE;
+          phaseChanged = true;
           if (callbacks && callbacks.onPhaseChange) callbacks.onPhaseChange(this.phase, this.current, this.hurricaneCat);
         } else if (this.phase === 'backwall') {
           this.phase = 'aftermath';
-          this.phaseDuration = 30;
+          this.phaseDuration = 30 * WEATHER_PACE;
+          phaseChanged = true;
           if (callbacks && callbacks.onPhaseChange) callbacks.onPhaseChange(this.phase, this.current, this.hurricaneCat);
         } else if (this.phase === 'aftermath') {
           if (this.mode === 'dynamic') {
-            this.setWeather(pickDynamicWeatherForTerrain(theme));
+            this.setWeather(pickDynamicWeatherForTerrain(theme, this.current));
           } else {
             // Loop back to buildup if explicitly selected in setup
             this.phase = 'buildup';
-            this.phaseDuration = 24;
+            this.phaseDuration = 24 * WEATHER_PACE;
+            phaseChanged = true;
           }
         }
-        this.applyProfile();
+        if (phaseChanged) {
+          const blendDur = Math.min(20, Math.max(8, this.phaseDuration * 0.3));
+          this._beginTransition(this.current, this.phase, this.hurricaneCat, blendDur);
+        }
       }
     }
 
+    // 2b. Advance active weather crossfade
+    if (this.transition.active) {
+      this.transition.elapsed += dt;
+      const rawT = this.transition.duration > 0 ? Math.min(1, this.transition.elapsed / this.transition.duration) : 1;
+      this.transition.rawT = rawT;
+      this.transition.t = smoothstep01(rawT);
+      if (rawT >= 1) {
+        this.transition.active = false;
+        this.transition.fromSnapshot = null;
+        this.transition.fromType = this.current;
+        this.transition.fromPhase = this.phase;
+        this.transition.fromCat = this.hurricaneCat;
+      }
+      this._refreshBlendedState();
+      this._applyBlendedVisuals();
+    } else if (!this._blendedState) {
+      this._refreshBlendedState();
+    }
+
+    const s = this._blendedState;
     const p = this.getProfile();
     this.gustTimer += dt;
     const wave = Math.sin(this.gustTimer * 0.45) * 0.5 + Math.sin(this.gustTimer * 1.13) * 0.35 + 0.5;
 
-    // Compute phase & hurricane-category wind multiplier
-    let phaseMult = 1.0;
-    if (this.phase === 'buildup') phaseMult = 0.45 + 0.55 * Math.min(1, this.phaseTimer / Math.max(1, this.phaseDuration));
-    else if (this.phase === 'eye') phaseMult = 0.14;
-    else if (this.phase === 'backwall') phaseMult = 1.24;
-    else if (this.phase === 'aftermath') phaseMult = 0.18;
+    // Compute phase wind multiplier (smooth buildup ramp inside buildup phase, blended across transitions)
+    let phaseMult = s.basePhaseMult;
+    if (!this.transition.active && this.phase === 'buildup') {
+      phaseMult = 0.45 + 0.55 * Math.min(1, this.phaseTimer / Math.max(1, this.phaseDuration));
+    }
 
     const catWindScale = this.current === 'hurricane' ? [0, 0.56, 0.72, 0.88, 1.04, 1.22][this.hurricaneCat] : 1.0;
-    this.gustStrength = p.windStrength * catWindScale * phaseMult * Math.max(0.3, Math.min(1.55, wave));
+    this.gustStrength = s.windStrength * phaseMult * Math.max(0.3, Math.min(1.55, wave));
 
     // Wind mph & barometer telemetry
-    const targetMph = (p.baseWindMph || 18) * catWindScale * phaseMult * (0.82 + wave * 0.32);
+    const targetMph = s.baseWindMph * phaseMult * (0.82 + wave * 0.32);
     this.windMph += (targetMph - this.windMph) * Math.min(1, dt * 2.5);
-    const catBaroDrop = this.current === 'hurricane' ? (this.hurricaneCat - 1) * 18 : 0;
-    const targetBaro =
-      this.phase === 'aftermath'
-        ? 1012
-        : this.phase === 'eye'
-        ? Math.max(898, (p.baseBaro || 940) - catBaroDrop - 8)
-        : (p.baseBaro || 1010) - catBaroDrop * phaseMult;
+    const targetBaro = s.targetBaro;
     const baroDelta = targetBaro - this.barometerHpa;
     this.barometerTrend = baroDelta < -0.8 ? 'falling' : baroDelta > 0.8 ? 'rising' : 'steady';
     this.barometerHpa += baroDelta * Math.min(1, dt * 0.6);
 
     // Directional wind vector (swirls slightly in hurricane/tornado)
     const swirl = this.current === 'hurricane' || this.current === 'tornado_outbreak' ? Math.sin(this.gustTimer * 0.25) * 0.45 : 0;
-    const wx = (p.windX * Math.cos(swirl) - p.windZ * Math.sin(swirl)) * catWindScale * phaseMult;
-    const wz = (p.windX * Math.sin(swirl) + p.windZ * Math.cos(swirl)) * catWindScale * phaseMult;
+    const wx = (s.windX * Math.cos(swirl) - s.windZ * Math.sin(swirl)) * phaseMult;
+    const wz = (s.windX * Math.sin(swirl) + s.windZ * Math.cos(swirl)) * phaseMult;
     this.windVec.set(wx, 0, wz);
 
     // Storm severity (0..1)
-    this.stormIntensity = EXTREME_WEATHERS.includes(this.current)
-      ? THREE.MathUtils.clamp(phaseMult * catWindScale, 0, 1.2)
-      : this.current === 'thunderstorm' || this.current === 'blizzard' || this.current === 'tornado'
-      ? 0.55
-      : 0.0;
+    this.stormIntensity = s.stormIntensity;
 
     // Wetness & Flood level
-    const targetWet = this.phase === 'aftermath' ? 0.75 : p.wetness;
+    const targetWet = s.wetness;
     this.wetness += (targetWet - this.wetness) * Math.min(1, dt * 0.45);
     let targetFlood = 0;
     if (this.current === 'monsoon_flood' && this.phase !== 'aftermath') {
@@ -1718,26 +2189,15 @@ export class WeatherSystem {
     } else if (this.phase === 'aftermath' && p.hasFlood) {
       targetFlood = 0.28;
     }
+    if (this.transition.active) targetFlood *= this.transition.t;
     this.floodLevel += (targetFlood - this.floodLevel) * Math.min(1, dt * 0.35);
 
-    // Screen-effect intensities
-    this.heatIntensity =
-      this.current === 'heatwave'
-        ? 0.6
-        : this.current === 'firestorm' && this.phase !== 'aftermath'
-        ? 1.0
-        : this.current === 'eruption' && this.phase !== 'aftermath'
-        ? 0.55
-        : 0.0;
-    this.frostIntensity =
-      this.current === 'ice_storm' && this.phase !== 'aftermath'
-        ? 1.0
-        : this.current === 'blizzard'
-        ? 0.55
-        : 0.0;
+    // Screen-effect intensities (smoothly interpolated during weather crossfades)
+    this.heatIntensity = s.heatIntensity;
+    this.frostIntensity = s.frostIntensity;
     this.rainStreakIntensity =
-      p.isRainy && this.phase !== 'eye' && this.phase !== 'aftermath'
-        ? Math.min(1.0, 0.45 + this.gustStrength * 0.35)
+      s.rainStreakFactor > 0.005
+        ? Math.min(1.0, (0.45 + this.gustStrength * 0.35) * s.rainStreakFactor)
         : 0.0;
 
     // Snow pile-up
@@ -1751,12 +2211,19 @@ export class WeatherSystem {
       this.snowAccumulation = Math.max(0, this.snowAccumulation - dt * 0.18);
     }
 
-    // Lightning + thunder trigger
+    // Lightning + thunder trigger (only starts once the blend is past 70%)
     this.justStruckLightning = false;
     if (this.lightningFlash > 0) {
       this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.5);
     }
-    if (p.hasLightning && this.phase !== 'eye' && this.phase !== 'aftermath') {
+    const fromHadLightning =
+      this.transition.active && this.transition.fromSnapshot ? this.transition.fromSnapshot.hasLightning : false;
+    const lightningAllowed =
+      p.hasLightning &&
+      this.phase !== 'eye' &&
+      this.phase !== 'aftermath' &&
+      (!this.transition.active || fromHadLightning || this.transition.t >= 0.7);
+    if (lightningAllowed) {
       this.lightningCooldown -= dt;
       if (this.lightningCooldown <= 0) {
         const freq = (p.lightningFreq || 14) / Math.max(0.5, phaseMult);
@@ -1900,10 +2367,10 @@ export class WeatherSystem {
       this.rainSheetsGroup.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
       this.rainSheetTex.offset.y = (this.rainSheetTex.offset.y + dt * 2.6) % 1;
       this.rainSheetTex.offset.x = (this.rainSheetTex.offset.x - dt * 1.4 * Math.min(2, this.gustStrength)) % 1;
-      const sheetOp = THREE.MathUtils.clamp(0.18 + this.gustStrength * 0.16, 0.12, 0.48);
-      for (const s of this.rainSheetMeshes) {
-        s.mat.opacity = sheetOp;
-        s.mesh.rotation.z = THREE.MathUtils.clamp(this.windMph / 180, 0.15, 0.72);
+      const sheetOp = THREE.MathUtils.clamp(0.18 + this.gustStrength * 0.16, 0.12, 0.48) * s.rainSheetsFactor;
+      for (const rs of this.rainSheetMeshes) {
+        rs.mat.opacity = sheetOp;
+        rs.mesh.rotation.z = THREE.MathUtils.clamp(this.windMph / 180, 0.15, 0.72);
       }
     }
 
@@ -1996,7 +2463,7 @@ export class WeatherSystem {
     // Aftermath rainbow + ground debris
     if (this.aftermathGroup.visible) {
       this.aftermathGroup.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
-      this.rainbowMat.opacity = 0.52;
+      this.rainbowMat.opacity = 0.52 * s.aftermathBlend;
       for (let i = 0; i < this.groundDebrisCount; i++) {
         const gd = this.groundDebrisData[i];
         this.debrisDummy.position.set(gd.ox, 0.08, gd.oz);
@@ -2028,7 +2495,7 @@ export class WeatherSystem {
     if (this.points.visible) {
       this.points.position.set(anchorPos.x, anchorPos.y - 1, anchorPos.z);
       const vx = this.windVec.x * (0.7 + this.gustStrength * 0.4) * dt;
-      const vy = -p.fallSpeed * dt;
+      const vy = -s.fallSpeed * dt;
       const vz = this.windVec.z * (0.7 + this.gustStrength * 0.4) * dt;
       this._precipOffset.x = (this._precipOffset.x + vx) % this.boxSize;
       this._precipOffset.y = (this._precipOffset.y + vy + this.boxHeight * 10) % this.boxHeight;
@@ -2039,9 +2506,9 @@ export class WeatherSystem {
     if (this.streakLines.visible) {
       this.streakLines.position.set(anchorPos.x, anchorPos.y - 1, anchorPos.z);
       const vx = this.windVec.x * (0.75 + this.gustStrength * 0.45);
-      const vy = -p.fallSpeed;
+      const vy = -s.fallSpeed;
       const vz = this.windVec.z * (0.75 + this.gustStrength * 0.45);
-      const streakDt = this.current === 'hurricane' ? 0.052 : 0.036;
+      const streakDt = s.streakDt;
       this._streakOffset.x = (this._streakOffset.x + vx * dt) % 48;
       this._streakOffset.y = (this._streakOffset.y + vy * dt + 240) % 24;
       this._streakOffset.z = (this._streakOffset.z + vz * dt) % 48;
@@ -2067,15 +2534,26 @@ export class WeatherSystem {
     }
 
     // Update GPU-driven ground-hugging drifting snow (only uniform update!)
-    const showDrift = !this.isInside && this._isSnowy(theme, this.current) && this.phase !== 'aftermath';
+    const fromSnowy = this.transition.active && this._isSnowy(theme, this.transition.fromType);
+    const toSnowy = this._isSnowy(theme, this.current);
+    const driftFactor = !this.transition.active
+      ? toSnowy ? 1 : 0
+      : fromSnowy && toSnowy
+      ? 1
+      : toSnowy
+      ? this.transition.t
+      : fromSnowy
+      ? 1 - this.transition.t
+      : 0;
+    const driftOp = s.driftOpacity * driftFactor;
+    const showDrift = !this.isInside && driftOp > 0.005;
     this.driftPoints.visible = showDrift;
     if (showDrift) {
       this.driftPoints.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
       this._driftOffset.x = (this._driftOffset.x + (this.windVec.x * 0.85 + 3.2) * dt) % 60;
       this._driftOffset.z = (this._driftOffset.z + (this.windVec.z * 0.65 + 1.5) * dt) % 60;
       this.driftMat.uniforms.uTime.value = this.gustTimer;
-      this.driftMat.uniforms.uOpacity.value =
-        this.current === 'blizzard' || this.current === 'ice_storm' ? 0.56 : this.current === 'snow' ? 0.38 : 0.24;
+      this.driftMat.uniforms.uOpacity.value = driftOp;
     }
   }
 }
