@@ -3,6 +3,8 @@
 // The 3D route distance `s` is local to this play session; the journey keeps an `offset` so
 // D = s + offset is the true distance travelled since the start city (keeps 3D coordinates small).
 
+import { noise2D } from './noise.js';
+
 export const K = 111320; // map units per degree (x = lon*K, y = -lat*K)
 export const CLS = {
   SEA: 0, LAKE: 1, ICE: 2, TUNDRA: 3, HOTDESERT: 4, COLDDESERT: 5, DRYSTEPPE: 6, STEPPE: 7,
@@ -28,6 +30,14 @@ const GSTEP = 0.25;
 
 export function wrapLon(l) {
   return ((((l + 180) % 360) + 360) % 360) - 180;
+}
+
+export function warpLatLon(lat, lon) {
+  const x = lon * K;
+  const y = -lat * K;
+  const lat2 = lat + noise2D(x / 4200, y / 4200, 11) * 0.045 + noise2D(x / 900, y / 900, 12) * 0.012;
+  const lon2 = lon + noise2D(x / 4200, y / 4200, 13) * 0.045 + noise2D(x / 900, y / 900, 14) * 0.012;
+  return [lat2, lon2];
 }
 
 export function haversine(lat1, lon1, lat2, lon2) {
@@ -219,6 +229,12 @@ export class EarthData {
     if (y < 0) y = 0;
     else if (y >= this.H) y = this.H - 1;
     return this.cls[y * this.W + x];
+  }
+
+  classAtWarped(lat, lon) {
+    const [lat2, lon2] = warpLatLon(lat, lon);
+    const clat = lat2 < -89.99 ? -89.99 : lat2 > 89.99 ? 89.99 : lat2;
+    return this.classAt(clat, lon2);
   }
 
   _areaIdx(lat, lon) {
@@ -551,7 +567,7 @@ export class EarthJourney {
     const end = this.endD;
     for (let D = Math.max(this.cum[0] || 0, fromD); D <= end + 1; D += RUN_STEP) {
       this.posAtD(Math.min(D, end), p);
-      const c = this.earth.classAt(p.lat, p.lon);
+      const c = this.earth.classAtWarped(p.lat, p.lon);
       const last = this.runC.length - 1;
       if (last >= 0 && this.runC[last] === c) continue;
       // swallow flickers shorter than 2 km (coastline skims, tiny islands)
@@ -609,7 +625,7 @@ export class EarthJourney {
       const la = this.lat[n - 1];
       const lo = this.lon[n - 1];
       if (n > 1) this.heading = bearing(this.lat[n - 2], this.lon[n - 2], la, lo);
-      const onLand = !isWater(this.earth.classAt(la, lo));
+      const onLand = !isWater(this.earth.classAtWarped(la, lo));
       let brg = this.heading;
       if (onLand) {
         const offs = [0, 12, -12, 25, -25, 40, -40, 60, -60, 85, -85, 120, -120];
@@ -617,7 +633,7 @@ export class EarthJourney {
           const b = this.heading + o * D2R;
           const [a1, b1] = destPoint(la, lo, b, 5000);
           const [a2, b2] = destPoint(la, lo, b, 15000);
-          if (!isWater(this.earth.classAt(a1, b1)) && !isWater(this.earth.classAt(a2, b2))) {
+          if (!isWater(this.earth.classAtWarped(a1, b1)) && !isWater(this.earth.classAtWarped(a2, b2))) {
             brg = b;
             break;
           }

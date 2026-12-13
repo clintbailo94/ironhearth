@@ -2,7 +2,7 @@
 // raster, detailed procedural tiles when zoomed in, 3,000+ real cities, search, route + ETA by gear.
 
 import { landColour, compassWord } from './mapui.js';
-import { K, CLASS_COLOURS, CLASS_PATTERN, GEAR_MPH, GEAR_MPS, SEA_MPS, wrapLon, haversine } from '../world/earth.js';
+import { K, CLASS_COLOURS, CLASS_PATTERN, GEAR_MPH, GEAR_MPS, SEA_MPS, wrapLon, warpLatLon, haversine } from '../world/earth.js';
 import { noise2D } from '../world/noise.js';
 
 const TILE = 128;
@@ -338,10 +338,7 @@ export class EarthMapUI {
   _classAtXY(x, y, warp) {
     let lat = -y / K;
     let lon = x / K;
-    if (warp) {
-      lat += noise2D(x / 4200, y / 4200, 11) * 0.045 + noise2D(x / 900, y / 900, 12) * 0.012;
-      lon += noise2D(x / 4200, y / 4200, 13) * 0.045 + noise2D(x / 900, y / 900, 14) * 0.012;
-    }
+    if (warp) [lat, lon] = warpLatLon(lat, lon);
     return this.earth.classAt(clamp(lat, -89.99, 89.99), lon);
   }
 
