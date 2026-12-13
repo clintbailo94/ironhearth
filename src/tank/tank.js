@@ -1192,7 +1192,7 @@ export class HouseTank {
       this.group.add(ring);
       const port = new THREE.Mesh(
         new THREE.CircleGeometry(0.13, 20),
-        new THREE.MeshStandardMaterial({ color: 0x1d2a33, roughness: 0.05, metalness: 0.6 }) // r14: no glow
+        new THREE.MeshStandardMaterial({ color: 0x0e151b, roughness: 0.05, metalness: 0.6, envMapIntensity: 1.6 }) // r14/r18: no glow, dark privacy tint
       );
       port.position.set(doorX, 2.72, 5.895);
       this.group.add(port);

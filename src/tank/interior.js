@@ -147,6 +147,28 @@ export class TankInterior {
       porcelain: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.22 }),
       frame: new THREE.MeshStandardMaterial({ color: 0x262e38, roughness: 0.62, metalness: 0.58 }),
       bar: new THREE.MeshStandardMaterial({ color: 0x1b2028, roughness: 0.48, metalness: 0.82 }),
+      // r18: outward-only dark privacy tint (BackSide = only seen from outside, inside view unchanged)
+      windowTint: new THREE.MeshStandardMaterial({
+        color: 0x0e151b,
+        transparent: true,
+        opacity: 0.82,
+        roughness: 0.05,
+        metalness: 0.6,
+        envMapIntensity: 1.6,
+        side: THREE.BackSide,
+        depthWrite: false,
+      }),
+      // r18: slightly lighter tint for the front cab windscreen so it still reads as a windscreen
+      windshieldTint: new THREE.MeshStandardMaterial({
+        color: 0x0e151b,
+        transparent: true,
+        opacity: 0.60,
+        roughness: 0.05,
+        metalness: 0.6,
+        envMapIntensity: 1.6,
+        side: THREE.BackSide,
+        depthWrite: false,
+      }),
       aoBlob: new THREE.MeshBasicMaterial({
         map: this.textures.aoBlob,
         transparent: true,
@@ -886,6 +908,21 @@ export class TankInterior {
     const glassMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), glassMat);
     g.add(glassMesh);
 
+    // r18: outward-only dark privacy tint skin (invisible from inside, smoky reflective from outside).
+    // Local +Z rotates to (sin(rotY), 0, cos(rotY)); dot with (x, 0, z) < 0 means +Z faces inward
+    // and -Z (BackSide) faces outward. Flip by PI if a window ever has +Z facing outward.
+    const tintMat = id === 'windshield' ? this._mats.windshieldTint : this._mats.windowTint;
+    const tintMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), tintMat);
+    const localPlusZOutward = Math.sin(rotY) * x + Math.cos(rotY) * z > 0;
+    if (localPlusZOutward) {
+      tintMesh.rotation.y = Math.PI;
+      tintMesh.position.z = 0.004;
+    } else {
+      tintMesh.position.z = -0.004;
+    }
+    tintMesh.renderOrder = 2;
+    g.add(tintMesh);
+
     // Weather-reactive frost border overlay
     const frostMat = new THREE.MeshBasicMaterial({
       map: this.textures.windowFrost,
@@ -977,6 +1014,7 @@ export class TankInterior {
       iceLevel: 0,
       height: h,
       glassMesh,
+      tintMesh,
       frostMesh,
       rainMesh,
       crackMesh,
@@ -2124,18 +2162,9 @@ export class TankInterior {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    // Owner r9: conservatory glass must read as glass from OUTSIDE. Outward-facing reflective,
-    // smoky tinted skin (BackSide = only seen from outside, since every pod pane's normal faces in).
-    const outerGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x5f7f8f,
-      transparent: true,
-      opacity: 0.55,
-      roughness: 0.04,
-      metalness: 0.75,
-      envMapIntensity: 2.2,
-      side: THREE.BackSide,
-      depthWrite: false,
-    });
+    // Owner r9/r18: conservatory glass matches the r18 outward-only dark privacy tint
+    // (BackSide = only seen from outside, since every pod pane's normal faces in).
+    const outerGlassMat = this._mats.windowTint;
     const addOuterSkin = (pane) => {
       const skin = new THREE.Mesh(pane.geometry, outerGlassMat);
       skin.position.copy(pane.position);
@@ -3176,6 +3205,7 @@ export class TankInterior {
     for (const d of Object.values(this.doors)) exclude.add(d.pivot);
     for (const w of this.windows) {
       if (w.glassMesh) exclude.add(w.glassMesh);
+      if (w.tintMesh) exclude.add(w.tintMesh);
       if (w.frostMesh) exclude.add(w.frostMesh);
       if (w.rainMesh) exclude.add(w.rainMesh);
       if (w.crackMesh) exclude.add(w.crackMesh);
@@ -3220,7 +3250,7 @@ export class TankInterior {
     // Owner: weather (fog / blizzard / sandstorm haze) must not fill the cabin. Interior surfaces ignore scene fog,
     // so the outside still looks foggy through the glass but the room itself stays clear.
     const glassish = new Set();
-    for (const w of this.windows) [w.glassMesh, w.frostMesh, w.rainMesh, w.crackMesh].forEach((m) => m && glassish.add(m));
+    for (const w of this.windows) [w.glassMesh, w.tintMesh, w.frostMesh, w.rainMesh, w.crackMesh].forEach((m) => m && glassish.add(m));
     for (const g of this.podOuterGlass || []) glassish.add(g);
     for (const g of this.podExterior || []) glassish.add(g);
     this.group.traverse((o) => {
