@@ -1046,3 +1046,14 @@ body.touch-ui .world-card .settings-list { gap: 6px; }
   -webkit-background-clip: text; background-clip: text; color: transparent; }
 .gacct .hidden { display: none !important; }
 @media (pointer: coarse) { .gacct { padding: 7px 10px; font-size: 0.78rem; } }
+
+/* r15: sign-in screen */
+.login-card { width: 100%; max-width: 460px; border-radius: 18px; padding: 30px 28px 24px; text-align: center; display: flex; flex-direction: column; gap: 14px; }
+.login-card .subtitle { margin-top: -6px; }
+.gacct.gacct-login { flex-direction: column; justify-content: center; text-align: center; padding: 16px; }
+.gacct.gacct-login .gacct-text { flex: none; font-size: 0.95rem; }
+.gacct.gacct-login .gacct-btns { justify-content: center; flex-wrap: wrap; }
+.gacct.gacct-login .gacct-in { padding: 10px 22px; font-size: 1rem; }
+.login-skip { align-self: center; }
+.login-note { margin: 0; font-size: 0.8rem; opacity: 0.7; }
+.login-note a { color: inherit; }

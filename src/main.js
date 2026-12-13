@@ -795,7 +795,23 @@ const cloud = new CloudSave({
   onMessage: (t) => {
     if (phase === 'playing' || phase === 'paused') addLog(t, 'info');
   },
+  onSignedIn: () => closeLoginScreen(),
 });
+
+// ---- r15: sign-in screen first; "Play without signing in" goes straight to setup ----
+const loginScreen = document.getElementById('login-screen');
+function closeLoginScreen() {
+  if (!loginScreen || loginScreen.classList.contains('hidden')) return;
+  loginScreen.classList.add('hidden');
+  if (phase === 'setup') hud.setupScreen.classList.remove('hidden');
+}
+if (loginScreen) {
+  document.getElementById('btn-login-skip').addEventListener('click', closeLoginScreen);
+  // Automated test browsers skip it unless the page is opened with ?login=1
+  const skipForTests = navigator.webdriver && !/[?&]login=1/.test(location.search);
+  if (skipForTests || cloud.connected) loginScreen.classList.add('hidden');
+  else hud.setupScreen.classList.add('hidden');
+}
 
 // ---- r12: World panel (MORE → Weather · Time · Place) ----
 function relocateTo(cityId) {

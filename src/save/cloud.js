@@ -136,6 +136,7 @@ export class CloudSave {
       if (!this.link) this.link = { name: 'Google account' };
     }
     await this.sync();
+    this.cb.onSignedIn?.();
   }
 
   async _api(url, opts = {}) {
