@@ -147,27 +147,27 @@ export class TankInterior {
       porcelain: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.22 }),
       frame: new THREE.MeshStandardMaterial({ color: 0x262e38, roughness: 0.62, metalness: 0.58 }),
       bar: new THREE.MeshStandardMaterial({ color: 0x1b2028, roughness: 0.48, metalness: 0.82 }),
-      // r18: outward-only dark privacy tint (BackSide = only seen from outside, inside view unchanged)
+      // r19: outward-only fully opaque dark privacy glass (BackSide = only seen from outside, inside view unchanged)
       windowTint: new THREE.MeshStandardMaterial({
-        color: 0x0e151b,
-        transparent: true,
-        opacity: 0.82,
+        color: 0x05080c,
+        transparent: false,
+        opacity: 1.0,
         roughness: 0.05,
-        metalness: 0.6,
+        metalness: 0.72,
         envMapIntensity: 1.6,
         side: THREE.BackSide,
-        depthWrite: false,
+        depthWrite: true,
       }),
-      // r18: slightly lighter tint for the front cab windscreen so it still reads as a windscreen
+      // r19: fully opaque dark privacy glass for the front windscreen too (invisible from inside)
       windshieldTint: new THREE.MeshStandardMaterial({
-        color: 0x0e151b,
-        transparent: true,
-        opacity: 0.60,
+        color: 0x05080c,
+        transparent: false,
+        opacity: 1.0,
         roughness: 0.05,
-        metalness: 0.6,
+        metalness: 0.72,
         envMapIntensity: 1.6,
         side: THREE.BackSide,
-        depthWrite: false,
+        depthWrite: true,
       }),
       aoBlob: new THREE.MeshBasicMaterial({
         map: this.textures.aoBlob,
@@ -2162,13 +2162,14 @@ export class TankInterior {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    // Owner r9/r18: conservatory glass matches the r18 outward-only dark privacy tint
+    // Owner r9/r18/r19: conservatory glass matches the outward-only opaque dark privacy tint
     // (BackSide = only seen from outside, since every pod pane's normal faces in).
     const outerGlassMat = this._mats.windowTint;
     const addOuterSkin = (pane) => {
       const skin = new THREE.Mesh(pane.geometry, outerGlassMat);
       skin.position.copy(pane.position);
       skin.rotation.copy(pane.rotation);
+      skin.translateZ(-0.004); // 4 mm outward along BackSide normal to prevent z-fighting with inner glassMat
       skin.renderOrder = 2;
       this.group.add(skin);
       if (!this.podOuterGlass) this.podOuterGlass = [];

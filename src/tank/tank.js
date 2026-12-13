@@ -1,6 +1,7 @@
 import { BODY_SCALE_X } from './dims.js';
 import * as THREE from 'three';
 import { mergeStaticMeshes } from '../graphics/mergeStatic.js';
+import { SEA_LEVEL } from '../world/ocean.js';
 
 // Soft round puff texture for steam / smoke / spray sprites (no hard-edged floating blobs)
 let _puffTex = null;
@@ -36,6 +37,12 @@ const CRUISE_SPEED_MPS = 1.1176; // 2.5 mph in m/s (owner 12 Dec: halved twice f
 // r10 gears (owner 12 Dec): 2.5 / 10 / 25 mph; afloat at sea the hull tops out at 8 mph
 export const GEAR_SPEEDS_MPS = [1.1176, 4.4704, 11.176];
 export const GEAR_MPH = [2.5, 10, 25];
+
+// r19: hull draft when afloat (m below calm water surface in tank-local Y).
+// Inflatable tubes sit centered at y = 0.95 (R = 0.43 -> 0.52..1.38);
+// lowest front window (front windshield) bottom is at y = 1.86 -> 0.91 m above calm waterline.
+const FLOAT_DRAFT = 0.95;
+const FRONT_WINDOW_BOTTOM_Y = 1.86; // front windshield bottom in tank-local Y (interior.js: y 2.40, h 1.08)
 
 // Helper: bevelled rectangular armour plate via ExtrudeGeometry, centered at origin
 function makeBevelBox(w, h, d, bevel = 0.04) {
@@ -170,10 +177,10 @@ export class HouseTank {
     this._buildFloatTubes();
   }
 
-  // r12: inflatable buoyancy tubes (rubber-boat style) that blow up around the hull when afloat
+  // r12/r19: inflatable buoyancy tubes (rubber-boat style) that blow up around the hull when afloat
   _buildFloatTubes() {
     const g = new THREE.Group();
-    g.position.set(0, 1.62, 0);
+    g.position.set(0, FLOAT_DRAFT, 0);
     g.visible = false;
     const X = 2.12, R = 0.43;
     const pts = [
@@ -1192,7 +1199,7 @@ export class HouseTank {
       this.group.add(ring);
       const port = new THREE.Mesh(
         new THREE.CircleGeometry(0.13, 20),
-        new THREE.MeshStandardMaterial({ color: 0x0e151b, roughness: 0.05, metalness: 0.6, envMapIntensity: 1.6 }) // r14/r18: no glow, dark privacy tint
+        new THREE.MeshStandardMaterial({ color: 0x05080c, roughness: 0.05, metalness: 0.72, envMapIntensity: 1.6 }) // r14/r18/r19: no glow, opaque dark privacy tint
       );
       port.position.set(doorX, 2.72, 5.895);
       this.group.add(port);
@@ -1725,20 +1732,28 @@ export class HouseTank {
       const oc = this.ocean;
       const seaRotScale = 1 - 0.9 * sb; // 10% of sea pitch & roll when ON
       if (oc && oc.visible > 0.01) {
-        // r11: ride the drawn storm swell (sampled under the hull's ends and sides)
+        // r11/r19: ride the drawn storm swell (sampled under the hull's ends and sides)
         const S = this._oceanS || (this._oceanS = [{}, {}, {}, {}, {}]);
         const c0 = oc.sample(pos.x, pos.z, S[0]).y;
         const fy = oc.sample(pos.x + forward.x * 7, pos.z + forward.z * 7, S[1]).y;
         const by = oc.sample(pos.x - forward.x * 7, pos.z - forward.z * 7, S[2]).y;
         const ry = oc.sample(pos.x + right.x * 3.2, pos.z + right.z * 3.2, S[3]).y;
         const ly = oc.sample(pos.x - right.x * 3.2, pos.z - right.z * 3.2, S[4]).y;
-        const surfY = (c0 * 2 + fy + by + ry + ly) / 6 - 1.55;
+        const avgWaveY = (c0 * 2 + fy + by + ry + ly) / 6;
+        const peakWaveY = Math.max(c0, fy, by, ry, ly);
+        const surfY = avgWaveY - FLOAT_DRAFT;
+        // Keep the lowest front window well above local wave crests while preserving bobbing in troughs
+        const minCrestY = peakWaveY - (FRONT_WINDOW_BOTTOM_Y - 0.36);
+        const targetSeaY = Math.max(surfY, minCrestY);
         const tgtPitch = Math.atan2(fy - by, 14);
         const tgtRoll = Math.atan2(ry - ly, 6.4);
         this._seaPitch = (this._seaPitch || 0) + (tgtPitch - (this._seaPitch || 0)) * Math.min(1, dt * 3);
         this._seaRoll = (this._seaRoll || 0) + (tgtRoll - (this._seaRoll || 0)) * Math.min(1, dt * 3);
-        const seaYRate = 4 - 3.35 * sb; // strong vertical low-pass when ON
-        this._seaY = this._seaY === undefined ? surfY : this._seaY + (surfY - this._seaY) * Math.min(1, dt * seaYRate);
+        const seaYRate = 4 - 2.4 * sb; // responsive vertical follow on waves (1.6/s ON, 4/s OFF)
+        const yTrackRate = this._seaY !== undefined && targetSeaY > this._seaY ? Math.max(seaYRate, 5.0) : seaYRate;
+        this._seaY = this._seaY === undefined ? targetSeaY : this._seaY + (targetSeaY - this._seaY) * Math.min(1, dt * yTrackRate);
+        const hardFloorY = peakWaveY - (FRONT_WINDOW_BOTTOM_Y - 0.22);
+        if (this._seaY < hardFloorY) this._seaY = hardFloorY;
         pos.y += (this._seaY - pos.y) * fb;
         this._tmpSwayEuler.set(this._seaPitch * fb * seaRotScale, 0, this._seaRoll * fb * seaRotScale);
       } else {
@@ -1748,7 +1763,8 @@ export class HouseTank {
           ? rawBob
           : this._fallbackBob + (rawBob - this._fallbackBob) * Math.min(1, dt * bobRate);
         const bobScale = 1 - 0.85 * sb;
-        pos.y += this._fallbackBob * bobScale * fb;
+        const fallbackY = SEA_LEVEL - FLOAT_DRAFT + this._fallbackBob * bobScale;
+        pos.y += (fallbackY - pos.y) * fb;
         this._tmpSwayEuler.set(
           Math.sin(t * 0.7 + 0.4) * 0.018 * fb * seaRotScale,
           0,
@@ -1757,6 +1773,10 @@ export class HouseTank {
       }
       this._tmpSwayQuat.setFromEuler(this._tmpSwayEuler);
       this._tmpQuat.multiply(this._tmpSwayQuat);
+    } else {
+      this._seaY = undefined;
+      this._seaPitch = 0;
+      this._seaRoll = 0;
     }
 
     this._updateRetractables(dt);
