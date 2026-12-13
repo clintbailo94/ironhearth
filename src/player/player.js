@@ -552,9 +552,15 @@ export class PlayerController {
       } else {
         const r = this.rest;
         const tsf = this.tank.speed / 4.4704;
+        const sb = this.tank._airSuspBlend ?? (this.tank.airSuspension ? 1 : 0);
+        const vibScale = 1 - 0.9 * sb;
         const tt = performance.now() * 0.001;
         const breathe = r.kind === 'bedLie' ? Math.sin(tt * 1.3) * 0.006 : Math.sin(tt * 1.6) * 0.004;
-        this.rig.position.set(r.x + Math.sin(tt * 21) * tsf * 0.004, r.eyeY + breathe + Math.cos(tt * 17) * tsf * 0.004, r.z);
+        this.rig.position.set(
+          r.x + Math.sin(tt * 21) * tsf * 0.004 * vibScale,
+          r.eyeY + breathe + Math.cos(tt * 17) * tsf * 0.004 * vibScale,
+          r.z
+        );
         this.rig.rotation.order = 'YXZ';
         this.rig.rotation.set(this.pitch, this.yaw, 0);
         this.camera.position.set(0, 0, 0);
@@ -583,19 +589,23 @@ export class PlayerController {
       this._moveInsideWithCollisions(0, dz, radius);
 
       // Engine vibration, head bob (figure-8), slight look lag/sway & landing dip
+      const sb = this.tank._airSuspBlend ?? (this.tank.airSuspension ? 1 : 0);
+      const vibScale = 1 - 0.9 * sb;    // 10% engine vibration & speed roll when air suspension ON
+      const shakeScale = 1 - 0.75 * sb; // 25% storm/debris/hail cameraShake when inside tank with air suspension ON
       const tankSpeedFrac = this.tank.speed / 4.4704;
       const t = performance.now() * 0.001;
       const bobAmp = sprinting ? 0.044 : 0.028;
-      const vibX = Math.sin(t * 21) * tankSpeedFrac * 0.0055 + (movingNow ? Math.cos(this.bobPhase * 0.5) * 0.016 : 0);
+      const vibX = Math.sin(t * 21) * tankSpeedFrac * 0.0055 * vibScale + (movingNow ? Math.cos(this.bobPhase * 0.5) * 0.016 : 0);
       const vibY =
-        Math.cos(t * 17) * tankSpeedFrac * 0.005 +
+        Math.cos(t * 17) * tankSpeedFrac * 0.005 * vibScale +
         (movingNow ? Math.sin(this.bobPhase) * bobAmp : 0) -
         this.landDip;
-      const swayRoll = -moveRight * 0.012 + this.lookSwayX * 0.25 + Math.sin(t * 6.5) * tankSpeedFrac * 0.003;
+      const swayRoll = -moveRight * 0.012 + this.lookSwayX * 0.25 + Math.sin(t * 6.5) * tankSpeedFrac * 0.003 * vibScale;
 
-      const shakeX = this.cameraShake > 0.002 ? (Math.random() - 0.5) * this.cameraShake : 0;
-      const shakeY = this.cameraShake > 0.002 ? (Math.random() - 0.5) * this.cameraShake : 0;
-      const shakeRoll = this.cameraShake > 0.002 ? (Math.random() - 0.5) * this.cameraShake * 0.45 : 0;
+      const effShake = this.cameraShake * shakeScale;
+      const shakeX = effShake > 0.002 ? (Math.random() - 0.5) * effShake : 0;
+      const shakeY = effShake > 0.002 ? (Math.random() - 0.5) * effShake : 0;
+      const shakeRoll = effShake > 0.002 ? (Math.random() - 0.5) * effShake * 0.45 : 0;
       this.rig.position.set(this.localPos.x + vibX + shakeX, this.localPos.y + eyeHeight + vibY + shakeY, this.localPos.z);
       this.rig.rotation.order = 'YXZ';
       this.rig.rotation.set(this.pitch - this.landDip * 0.25, this.yaw, swayRoll + shakeRoll);

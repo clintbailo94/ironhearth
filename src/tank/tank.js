@@ -144,7 +144,20 @@ export class HouseTank {
     this._tmpQuat = new THREE.Quaternion();
     this._tmpSwayQuat = new THREE.Quaternion();
     this._tmpSwayEuler = new THREE.Euler();
+    this._tmpTargetUp = new THREE.Vector3(0, 1, 0);
+    this._tmpAdjFwd = new THREE.Vector3();
     this.isInside = false;
+
+    // r16: Air suspension (ON by default; persisted in localStorage)
+    try {
+      this.airSuspension = localStorage.getItem('ironhearth_airsusp') !== 'off';
+    } catch {
+      this.airSuspension = true;
+    }
+    this._airSuspBlend = this.airSuspension ? 1 : 0;
+    this._smoothUp = null;
+    this._smoothPosY = undefined;
+    this._fallbackBob = undefined;
 
     this._buildExterior();
     this._mergeStaticExterior();
@@ -1594,6 +1607,16 @@ export class HouseTank {
     return this.solarManualFold;
   }
 
+  toggleAirSuspension() {
+    this.airSuspension = !this.airSuspension;
+    try {
+      localStorage.setItem('ironhearth_airsusp', this.airSuspension ? 'on' : 'off');
+    } catch {
+      /* ignore */
+    }
+    return this.airSuspension;
+  }
+
   update(dt, theme, weather, dayFraction) {
     // Smooth acceleration / braking (Cat 4-5 hurricane headwinds slow the tank to 6-8 mph!)
     let headwindFactor = 1.0;
@@ -1622,14 +1645,43 @@ export class HouseTank {
     // Advance along route
     this.s += this.speed * dt;
 
+    // r16: Smoothly blend air suspension ON/OFF over ~1 second
+    const suspTarget = this.airSuspension ? 1 : 0;
+    this._airSuspBlend += (suspTarget - this._airSuspBlend) * Math.min(1, dt * 3.2);
+    if (Math.abs(suspTarget - this._airSuspBlend) < 0.0005) this._airSuspBlend = suspTarget;
+    const sb = this._airSuspBlend;
+
     // Position & orientation on terrain heightfield (theme-aware!)
     const pos = this.route.getPoint(this.s, this.currentPos, theme);
     const tangent = this.route.getTangent(this.s, this._tmpTan, theme);
     const normal = this.route.getNormal(pos.x, pos.z, theme, this.currentNormal);
 
-    const forward = this._tmpFwd.copy(tangent).normalize();
-    const right = this._tmpRight.crossVectors(forward, normal).normalize();
-    const up = this._tmpUp.crossVectors(right, forward).normalize();
+    // Low-pass ride height on land (clamped within 0.12 m of true height so hull never sinks or floats)
+    const rawY = pos.y;
+    if (this._smoothPosY === undefined) {
+      this._smoothPosY = rawY;
+    } else {
+      const yRate = 12 - 10.2 * sb; // 12/s OFF, 1.8/s ON
+      this._smoothPosY += (rawY - this._smoothPosY) * Math.min(1, dt * yRate);
+      if (this._smoothPosY > rawY + 0.12) this._smoothPosY = rawY + 0.12;
+      else if (this._smoothPosY < rawY - 0.12) this._smoothPosY = rawY - 0.12;
+    }
+    pos.y = rawY + (this._smoothPosY - rawY) * sb;
+
+    // Terrain slope following: 35% of slope pitch/roll + heavy up-vector low-pass when air suspension is ON
+    const slopeFollow = 1 - 0.3 * sb; // Jarvis r16: keep 70% of real hills so the tracks never dig in; small bumps are removed by the low-pass below
+    const rawForward = this._tmpFwd.copy(tangent).normalize();
+    this._tmpTargetUp.set(0, 1, 0).lerp(normal, slopeFollow).normalize();
+    if (!this._smoothUp) {
+      this._smoothUp = this._tmpTargetUp.clone();
+    } else {
+      const upRate = 10 - 7.6 * sb; // 10/s OFF, 2.4/s ON
+      this._smoothUp.lerp(this._tmpTargetUp, Math.min(1, dt * upRate)).normalize();
+    }
+    this._tmpAdjFwd.set(rawForward.x, rawForward.y * slopeFollow, rawForward.z).normalize();
+    const right = this._tmpRight.crossVectors(this._tmpAdjFwd, this._smoothUp).normalize();
+    const up = this._tmpUp.copy(this._smoothUp);
+    const forward = this._tmpFwd.crossVectors(up, right).normalize();
 
     const t = performance.now() * 0.001;
     const speedFrac = Math.min(1.8, this.speed / CRUISE_SPEED_MPS);
@@ -1647,14 +1699,16 @@ export class HouseTank {
         : weather.current === 'derecho'
         ? 2.0
         : 1.0;
+    const rockScale = 1 - 0.95 * sb; // 100% OFF, 5% ON
     const gustRock =
-      (Math.sin(t * 1.9) * 0.7 + Math.sin(t * 4.3) * 0.3) * weather.gustStrength * 0.022 * stormBoost;
-    const gustLean = isCat45 ? 0.045 * (weather.phase === 'backwall' ? 1.25 : 1.0) : 0;
-    const bumpRock = Math.sin(t * 5.2) * speedFrac * 0.007;
-    const brakePitch = this.brakeImpulse * 0.022;
+      (Math.sin(t * 1.9) * 0.7 + Math.sin(t * 4.3) * 0.3) * weather.gustStrength * 0.022 * stormBoost * rockScale;
+    const gustLean = (isCat45 ? 0.045 * (weather.phase === 'backwall' ? 1.25 : 1.0) : 0) * rockScale;
+    const bumpRock = Math.sin(t * 5.2) * speedFrac * 0.007 * rockScale;
+    const brakePitch = this.brakeImpulse * 0.022 * rockScale;
 
-    // Slight sideways lateral push at Cat 4-5 hurricane gusts
-    const targetPush = isCat45 ? Math.sin(t * 0.85) * 0.65 + 0.45 : 0;
+    // Slight sideways lateral push at Cat 4-5 hurricane gusts (10% when air suspension ON)
+    const pushScale = 1 - 0.9 * sb;
+    const targetPush = (isCat45 ? Math.sin(t * 0.85) * 0.65 + 0.45 : 0) * pushScale;
     this.lateralPush += (targetPush - this.lateralPush) * Math.min(1, dt * 1.8);
 
     this._tmpNegFwd.copy(forward).negate();
@@ -1669,6 +1723,7 @@ export class HouseTank {
     if (this._floatBlend > 0.001) {
       const fb = this._floatBlend;
       const oc = this.ocean;
+      const seaRotScale = 1 - 0.9 * sb; // 10% of sea pitch & roll when ON
       if (oc && oc.visible > 0.01) {
         // r11: ride the drawn storm swell (sampled under the hull's ends and sides)
         const S = this._oceanS || (this._oceanS = [{}, {}, {}, {}, {}]);
@@ -1682,12 +1737,23 @@ export class HouseTank {
         const tgtRoll = Math.atan2(ry - ly, 6.4);
         this._seaPitch = (this._seaPitch || 0) + (tgtPitch - (this._seaPitch || 0)) * Math.min(1, dt * 3);
         this._seaRoll = (this._seaRoll || 0) + (tgtRoll - (this._seaRoll || 0)) * Math.min(1, dt * 3);
-        this._seaY = this._seaY === undefined ? surfY : this._seaY + (surfY - this._seaY) * Math.min(1, dt * 4);
+        const seaYRate = 4 - 3.35 * sb; // strong vertical low-pass when ON
+        this._seaY = this._seaY === undefined ? surfY : this._seaY + (surfY - this._seaY) * Math.min(1, dt * seaYRate);
         pos.y += (this._seaY - pos.y) * fb;
-        this._tmpSwayEuler.set(this._seaPitch * fb, 0, this._seaRoll * fb);
+        this._tmpSwayEuler.set(this._seaPitch * fb * seaRotScale, 0, this._seaRoll * fb * seaRotScale);
       } else {
-        pos.y += (Math.sin(t * 0.9) * 0.09 + Math.sin(t * 1.7 + 1.1) * 0.04) * fb;
-        this._tmpSwayEuler.set(Math.sin(t * 0.7 + 0.4) * 0.018 * fb, 0, Math.sin(t * 0.55) * 0.03 * fb);
+        const rawBob = Math.sin(t * 0.9) * 0.09 + Math.sin(t * 1.7 + 1.1) * 0.04;
+        const bobRate = 8 - 7.3 * sb;
+        this._fallbackBob = this._fallbackBob === undefined
+          ? rawBob
+          : this._fallbackBob + (rawBob - this._fallbackBob) * Math.min(1, dt * bobRate);
+        const bobScale = 1 - 0.85 * sb;
+        pos.y += this._fallbackBob * bobScale * fb;
+        this._tmpSwayEuler.set(
+          Math.sin(t * 0.7 + 0.4) * 0.018 * fb * seaRotScale,
+          0,
+          Math.sin(t * 0.55) * 0.03 * fb * seaRotScale
+        );
       }
       this._tmpSwayQuat.setFromEuler(this._tmpSwayEuler);
       this._tmpQuat.multiply(this._tmpSwayQuat);

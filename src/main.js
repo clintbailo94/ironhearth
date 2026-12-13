@@ -964,6 +964,19 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'KeyK') {
     sound.init();
+    const on = tank.toggleAirSuspension();
+    sound.playUI();
+    addLog(
+      on
+        ? 'Air suspension ON — smooth ride (K to turn off).'
+        : 'Air suspension OFF — you will feel every bump (K to turn on).',
+      'info'
+    );
+    return;
+  }
+
+  if (e.code === 'KeyU') {
+    sound.init();
     const folded = tank.toggleSolarFold();
     sound.playLadderClank();
     addLog(folded ? 'Roof Solar Panels FOLDED for storm protection.' : 'Roof Solar Panels set to auto-deploy when stopped.', 'info');
