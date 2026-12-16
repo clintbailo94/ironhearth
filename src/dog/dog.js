@@ -1,6 +1,6 @@
-import { BODY_SCALE_X } from '../tank/dims.js?v=20261213230418';
+import { BODY_SCALE_X } from '../tank/dims.js?v=20261216200440';
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from '../tank/interior.js?v=20261213230418';
+import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES } from '../tank/interior.js?v=20261216200440';
 
 export class DogCompanion {
   constructor(tankGroup, scene, route, sound, textures = null) {
@@ -14,9 +14,10 @@ export class DogCompanion {
     this.tankGroup.add(this.group);
 
     this.isOutside = false;
-    this.localPos = new THREE.Vector3(1.14, LOWER_FLOOR_Y, -0.75); // starts on/near dog bed
+    this.interior = null;
+    this.localPos = new THREE.Vector3(0.45, UPPER_FLOOR_Y, 0.72); // starts in open carpeted saloon
     this.worldPos = new THREE.Vector3();
-    this.targetLocal = new THREE.Vector3(1.14, LOWER_FLOOR_Y, -0.75);
+    this.targetLocal = new THREE.Vector3(0.45, UPPER_FLOOR_Y, 0.72);
 
     // States: 'follow' | 'sleep' | 'sit' | 'window' | 'alert' | 'wander'
     this.behavior = 'sit';
@@ -26,6 +27,9 @@ export class DogCompanion {
     this.whimperCooldown = 0;
     this.scavengeCooldown = 14;
     this.walkPhase = 0;
+    this.isWalking = false;
+    this._stuckTimer = 0;
+    this._stuckAnchor = new THREE.Vector3().copy(this.localPos);
 
     this.legs = [];
     this.tailPivot = null;
@@ -231,6 +235,53 @@ export class DogCompanion {
     return null;
   }
 
+  _canStandAt(lx, lz, fy) {
+    const r = 0.24;
+    const x = lx * BODY_SCALE_X;
+    if (fy >= ROOF_Y - 0.3) {
+      if (x < -1.56 + r || x > 1.56 - r || lz < -1.40 + r || lz > 2.90 - r) return false;
+      // Avoid +20% wider Bridge stairwell opening #2
+      if (x > -1.62 && x < -1.01 && lz > 0.58 && lz < 1.70) return false;
+    } else if (fy >= UPPER_FLOOR_Y - 0.3) {
+      const inCockpit = lz > 1.90;
+      const maxW = inCockpit ? 2.04 : 2.14;
+      if (x < -maxW + r || x > maxW - r || lz < -1.58 + r || lz > 3.74 - r) return false;
+      // Avoid +20% wider Main Deck stairwell openings #1 (forward wall) and #2 (port-aft)
+      if (x > -0.22 && x < 0.84 && lz > -1.66 && lz < -1.03) return false;
+      if (x > -1.62 && x < -1.01 && lz > 0.76 && lz < 1.70) return false;
+    } else {
+      if (x < -2.14 + r || x > 2.14 - r || lz < -1.56 + r || lz > 1.76 - r) return false;
+      // Avoid +20% wider Staircase #1 footprint against forward wall
+      if (x > -0.22 && x < 0.62 && lz < -1.03) return false;
+    }
+    if (this.interior && this.interior.colliders) {
+      const topY = fy + 0.72;
+      for (const c of this.interior.colliders) {
+        if (!c.active) continue;
+        if (topY <= c.minY || fy >= c.maxY - 0.08) continue;
+        if (x + r > c.minX && x - r < c.maxX && lz + r > c.minZ && lz - r < c.maxZ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  _findFreeSpot(lx, lz, fy) {
+    if (this._canStandAt(lx, lz, fy)) return [lx, lz];
+    for (let dist = 0.16; dist <= 2.2; dist += 0.16) {
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const tx = lx + Math.cos(a) * dist;
+        const tz = lz + Math.sin(a) * dist;
+        if (this._canStandAt(tx, tz, fy)) return [tx, tz];
+      }
+    }
+    if (fy >= ROOF_Y - 0.3) return [-0.45, 0.95];
+    if (fy >= UPPER_FLOOR_Y - 0.3) return [0.35, 0.72];
+    return [0.0, 0.65];
+  }
+
   update(dt, player, tank, zombies, state, theme, addLog, weather = null) {
     if (this.barkCooldown > 0) this.barkCooldown = Math.max(0, this.barkCooldown - dt);
     if (this.whimperCooldown > 0) this.whimperCooldown = Math.max(0, this.whimperCooldown - dt);
@@ -240,16 +291,39 @@ export class DogCompanion {
       this.stumbleTimer = 0.8;
     }
 
-    if (player.mode === 'outside' && !this.isOutside) {
+    const playerInWater = player.mode === 'swimming';
+    if ((player.mode === 'outside' || playerInWater) && !this.isOutside) {
       this.isOutside = true;
+      this.isSwimming = playerInWater;
       this.scene.add(this.group);
-      this.worldPos.copy(player.worldPos).add(new THREE.Vector3(1.2, 0, 1.2));
+      if (playerInWater) {
+        // Splash into the water right beside/in front of the player near the stern (clear of both catamaran & trawler hulls)
+        tank.group.updateMatrixWorld(true);
+        const swimZ = tank.boatType === 'catamaran' ? 4.25 : 4.95;
+        const dogSwimLocal = new THREE.Vector3(0.20, 1.0, swimZ);
+        this.worldPos.copy(dogSwimLocal);
+        tank.group.localToWorld(this.worldPos);
+        const waveY = tank.ocean ? tank.ocean.sample(this.worldPos.x, this.worldPos.z).y : 0.42;
+        this.worldPos.y = waveY - 0.50;
+        // Face toward the player immediately
+        const toPx = player.worldPos.x - this.worldPos.x;
+        const toPz = player.worldPos.z - this.worldPos.z;
+        this.group.rotation.y = Math.atan2(-toPx, -toPz);
+      } else {
+        this.worldPos.copy(player.worldPos).add(new THREE.Vector3(1.5, 0, 1.3));
+      }
       this.scavengeCooldown = 12;
-    } else if (player.mode !== 'outside' && this.isOutside) {
+      if (playerInWater && addLog) addLog(`${state.config.dogName} splashed in to swim alongside you!`, 'info');
+    } else if (player.mode !== 'outside' && !playerInWater && this.isOutside) {
+      const wasSwimming = this.isSwimming;
       this.isOutside = false;
+      this.isSwimming = false;
       this.tankGroup.add(this.group);
-      this.localPos.set(0.35, LOWER_FLOOR_Y, 3.8);
+      this.localPos.set(0.35, UPPER_FLOOR_Y, 2.95);
       this.behavior = 'follow';
+      if (wasSwimming && addLog) addLog(`${state.config.dogName} climbed back aboard with you!`, 'info');
+    } else if (this.isOutside) {
+      this.isSwimming = playerInWater;
     }
 
     // Zombie early-warning bark / growl
@@ -281,9 +355,36 @@ export class DogCompanion {
       }
     }
 
-    // Severe storm fear: dog hides under the bed and whimpers!
+    // r27c (owner #2): When player lies/sits in Master Bed, Rusty walks over and curls up in his dog bed at the foot of the bed!
+    const playerInMasterBed =
+      !this.isOutside &&
+      player.mode === 'inside' &&
+      player.rest &&
+      (player.rest.kind === 'bedSit' || player.rest.kind === 'bedLie');
+
+    if (playerInMasterBed) {
+      if (this.behavior !== 'dog_bed' && this.behavior !== 'to_dog_bed') {
+        this.behavior = 'to_dog_bed';
+        this.behaviorTimer = 999;
+        this._dogBedApproachTimer = 0;
+        // If Rusty was on another deck, bring him into the bedroom doorway so he walks right over
+        if (Math.abs(this.localPos.y - LOWER_FLOOR_Y) > 0.5) {
+          this.localPos.set(-0.78 / BODY_SCALE_X, LOWER_FLOOR_Y, 0.38);
+        }
+        this.targetLocal.set(-0.80 / BODY_SCALE_X, LOWER_FLOOR_Y, 0.08);
+      }
+    } else if (this.behavior === 'dog_bed' || this.behavior === 'to_dog_bed') {
+      // Player got up -> Rusty hops off the bed back onto the bedroom walkway
+      this.localPos.set(-0.80 / BODY_SCALE_X, LOWER_FLOOR_Y, 0.18);
+      this.targetLocal.set(-0.80 / BODY_SCALE_X, LOWER_FLOOR_Y, 0.18);
+      this.behavior = 'follow';
+      this.behaviorTimer = 8;
+    }
+
+    // Severe storm fear: dog hides under the bed and whimpers! (skipped while comforted in his bed with owner)
     const scaredByStorm =
       !this.isOutside &&
+      !playerInMasterBed &&
       weather &&
       weather.stormIntensity > 0.68 &&
       weather.phase !== 'eye' &&
@@ -308,73 +409,125 @@ export class DogCompanion {
     const t = performance.now() * 0.001;
 
     if (this.isOutside) {
-      const goal = player.worldPos.clone().add(new THREE.Vector3(1.3, 0, 1.1));
-      const dx = goal.x - this.worldPos.x;
-      const dz = goal.z - this.worldPos.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > 1.8) {
-        const spd = Math.min(4.6, 2.2 + dist * 0.45);
-        this.worldPos.x += (dx / dist) * spd * dt;
-        this.worldPos.z += (dz / dist) * spd * dt;
-        this.group.rotation.y = Math.atan2(-dx, -dz);
-        isMoving = true;
+      if (this.isSwimming) {
+        // Swim cheerfully near the player, staying clear of the boat hull footprint
+        const toPlayerX = player.worldPos.x - this.worldPos.x;
+        const toPlayerZ = player.worldPos.z - this.worldPos.z;
+        const distToPlayer = Math.hypot(toPlayerX, toPlayerZ);
+        if (distToPlayer > 2.2) {
+          // Aim for a spot ~1.2m beside/ahead-left of player
+          const fwdX = -Math.sin(player.yaw);
+          const fwdZ = -Math.cos(player.yaw);
+          const rightX = Math.cos(player.yaw);
+          const rightZ = -Math.sin(player.yaw);
+          const goalX = player.worldPos.x + fwdX * 0.9 - rightX * 0.85;
+          const goalZ = player.worldPos.z + fwdZ * 0.9 - rightZ * 0.85;
+          const dx = goalX - this.worldPos.x;
+          const dz = goalZ - this.worldPos.z;
+          const d = Math.hypot(dx, dz) || 1;
+          const spd = Math.min(3.4, 1.9 + d * 0.4);
+          const nx = this.worldPos.x + (dx / d) * spd * dt;
+          const nz = this.worldPos.z + (dz / d) * spd * dt;
+          // Keep outside boat hull footprint
+          const testLocal = new THREE.Vector3(nx, 1.5, nz);
+          tank.group.worldToLocal(testLocal);
+          const hitsHull = Math.abs(testLocal.x) < 2.45 && testLocal.z > -5.15 && testLocal.z < 4.72;
+          if (!hitsHull) {
+            this.worldPos.x = nx;
+            this.worldPos.z = nz;
+          }
+          this.group.rotation.y = Math.atan2(-dx, -dz);
+        } else if (distToPlayer > 0.15) {
+          // Tread water & face the player happily
+          const targetRot = Math.atan2(-toPlayerX, -toPlayerZ);
+          let diff = targetRot - this.group.rotation.y;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          this.group.rotation.y += diff * Math.min(1, dt * 4.5);
+        }
+        const waveY = tank.ocean ? tank.ocean.sample(this.worldPos.x, this.worldPos.z).y : 0.42;
+        this.worldPos.y = waveY - 0.50 + Math.sin(t * 3.8) * 0.022;
+        isMoving = true; // dog-paddling continuously in water!
+      } else {
+        const goal = player.worldPos.clone().add(new THREE.Vector3(1.6, 0, 1.4));
+        const dx = goal.x - this.worldPos.x;
+        const dz = goal.z - this.worldPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 1.8) {
+          const spd = Math.min(4.6, 2.2 + dist * 0.45);
+          this.worldPos.x += (dx / dist) * spd * dt;
+          this.worldPos.z += (dz / dist) * spd * dt;
+          this.group.rotation.y = Math.atan2(-dx, -dz);
+          isMoving = true;
+        }
+        this.worldPos.y = this.route.getHeight(this.worldPos.x, this.worldPos.z, theme);
       }
-      this.worldPos.y = this.route.getHeight(this.worldPos.x, this.worldPos.z, theme);
       this.group.position.copy(this.worldPos);
 
-      this.scavengeCooldown -= dt;
-      if (this.scavengeCooldown <= 0) {
-        this.scavengeCooldown = 26 + Math.random() * 18;
-        const finds = [
-          { key: 'food', label: 'a buried Food Tin', qty: 1 },
-          { key: 'parts', label: 'Spare Parts in the snow', qty: 1 },
-          { key: 'ammo', label: 'a box of Ammo (+6)', qty: 6 },
-          { key: 'seeds', label: 'a packet of Seeds', qty: 1 },
-        ];
-        const f = finds[Math.floor(Math.random() * finds.length)];
-        state.inventory[f.key] += f.qty;
-        this.sound.playDogBark(0, 1);
-        addLog(`${state.config.dogName} sniffed out ${f.label}!`, 'info');
+      if (!this.isSwimming) {
+        this.scavengeCooldown -= dt;
+        if (this.scavengeCooldown <= 0) {
+          this.scavengeCooldown = 26 + Math.random() * 18;
+          const finds = [
+            { key: 'food', label: 'a buried Food Tin', qty: 1 },
+            { key: 'parts', label: 'Spare Parts in the snow', qty: 1 },
+            { key: 'ammo', label: 'a box of Ammo (+6)', qty: 6 },
+            { key: 'seeds', label: 'a packet of Seeds', qty: 1 },
+          ];
+          const f = finds[Math.floor(Math.random() * finds.length)];
+          state.inventory[f.key] += f.qty;
+          this.sound.playDogBark(0, 1);
+          addLog(`${state.config.dogName} sniffed out ${f.label}!`, 'info');
+        }
       }
+    } else if (this.behavior === 'dog_bed') {
+      // Snuggled neatly inside his round dog bed at the foot of the master bed!
+      const bp = (this.interior && this.interior.rustyBedPos) || { x: -1.63, y: LOWER_FLOOR_Y + 0.685, z: 0.08 };
+      this.localPos.set(bp.x / BODY_SCALE_X, bp.y, bp.z);
+      this.targetLocal.copy(this.localPos);
+      this.group.position.set(bp.x, bp.y, bp.z);
+      // Face toward the owner's pillows (-Z, slightly angled for a cozy curled look)
+      this.group.rotation.y = 0.25;
+      isMoving = false;
     } else {
-      this.behaviorTimer -= dt;
-      if (this.behaviorTimer <= 0) {
+      if (this.behavior === 'to_dog_bed') {
+        this._dogBedApproachTimer = (this._dogBedApproachTimer || 0) + dt;
+        const approachX = -0.80 / BODY_SCALE_X;
+        const approachZ = 0.08;
+        this.targetLocal.set(approachX, LOWER_FLOOR_Y, approachZ);
+        const distToBedSide = Math.hypot(this.localPos.x - approachX, this.localPos.z - approachZ);
+        if (distToBedSide < 0.35 || this._dogBedApproachTimer > 2.2) {
+          this.behavior = 'dog_bed';
+          const bp = (this.interior && this.interior.rustyBedPos) || { x: -1.63, y: LOWER_FLOOR_Y + 0.685, z: 0.08 };
+          this.localPos.set(bp.x / BODY_SCALE_X, bp.y, bp.z);
+          this.targetLocal.copy(this.localPos);
+          this.group.position.set(bp.x, bp.y, bp.z);
+          this.group.rotation.y = 0.25;
+          if (addLog) addLog(`${state.config.dogName} hopped up and curled into his bed at your feet.`, 'info');
+        }
+      }
+      if (this.behavior !== 'dog_bed' && this.behavior !== 'to_dog_bed') {
+        this.behaviorTimer -= dt;
+      }
+      if (this.behavior !== 'dog_bed' && this.behavior !== 'to_dog_bed' && this.behaviorTimer <= 0) {
         const roll = Math.random();
         const roofChance = player.mode === 'inside' && player.floorLevel === 2 ? 0.36 : 0.18;
         if (roll < roofChance) {
-          // r20b: go up to Rusty's roof-deck play patch
           this.behavior = 'roof_play';
-          this.targetLocal.set(
-            -0.94 + (Math.random() - 0.5) * 0.70,
-            ROOF_Y,
-            -0.72 + (Math.random() - 0.5) * 0.56
-          );
+          this.targetLocal.set(-0.55 + (Math.random() - 0.5) * 0.45, ROOF_Y, 1.45 + (Math.random() - 0.5) * 0.35);
           this.behaviorTimer = 14 + Math.random() * 12;
           this._roofHopTimer = 3.2;
         } else if (roll < roofChance + 0.30) {
           this.behavior = 'sleep';
-          // r20: pick either dog bed (lower bedroom bed or upper-floor bed) — prefer player's floor, else nearest
-          const lowerBed = { x: 1.14, y: LOWER_FLOOR_Y, z: -0.75 };
-          const upperBed = { x: 0.04, y: UPPER_FLOOR_Y, z: -3.88 };
-          let chosenBed = lowerBed;
-          if (player.mode === 'inside' && player.floorLevel === 1) {
-            chosenBed = upperBed;
-          } else if (player.mode === 'inside' && player.floorLevel === 0) {
-            chosenBed = lowerBed;
-          } else {
-            const dLow = Math.hypot(this.localPos.x - lowerBed.x, this.localPos.y - lowerBed.y, this.localPos.z - lowerBed.z);
-            const dUp = Math.hypot(this.localPos.x - upperBed.x, this.localPos.y - upperBed.y, this.localPos.z - upperBed.z);
-            chosenBed = dUp < dLow ? upperBed : lowerBed;
-          }
-          this.targetLocal.set(chosenBed.x, chosenBed.y, chosenBed.z);
+          this.targetLocal.set(0.45, UPPER_FLOOR_Y, 0.72);
           this.behaviorTimer = 14 + Math.random() * 10;
         } else if (roll < roofChance + 0.50) {
           this.behavior = 'window';
-          this.targetLocal.set(0.25, LOWER_FLOOR_Y, -3.15);
+          this.targetLocal.set(0.0, UPPER_FLOOR_Y, -0.95);
           this.behaviorTimer = 10 + Math.random() * 8;
         } else if (roll < roofChance + 0.68) {
           this.behavior = 'conservatory';
-          this.targetLocal.set(0.0, UPPER_FLOOR_Y, -2.95);
+          this.targetLocal.set(0.0, ROOF_Y, 0.55);
           this.behaviorTimer = 12 + Math.random() * 10;
         } else {
           this.behavior = 'follow';
@@ -386,11 +539,7 @@ export class DogCompanion {
         this._roofHopTimer = (this._roofHopTimer || 3.0) - dt;
         if (this._roofHopTimer <= 0) {
           this._roofHopTimer = 2.8 + Math.random() * 2.4;
-          this.targetLocal.set(
-            -0.94 + (Math.random() - 0.5) * 0.72,
-            ROOF_Y,
-            -0.72 + (Math.random() - 0.5) * 0.56
-          );
+          this.targetLocal.set(-0.45 + (Math.random() - 0.5) * 0.65, ROOF_Y, 1.55 + (Math.random() - 0.5) * 0.45);
         }
       }
 
@@ -398,39 +547,108 @@ export class DogCompanion {
         const fy = player.floorLevel === 2 ? ROOF_Y : player.floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y;
         const pxUnscaled = player.localPos.x / BODY_SCALE_X;
         this.targetLocal.set(
-          THREE.MathUtils.clamp(pxUnscaled + 0.45, -1.1, player.floorLevel === 2 ? 0.55 : 1.1),
+          THREE.MathUtils.clamp(pxUnscaled + 0.45, -1.3, 1.3),
           fy,
-          THREE.MathUtils.clamp(player.localPos.z + 0.55, player.floorLevel === 2 ? -1.0 : -3.3, player.floorLevel === 2 ? 2.9 : 3.5)
+          THREE.MathUtils.clamp(player.localPos.z + 0.55, -1.35, player.floorLevel === 0 ? 1.55 : 3.2)
         );
       }
 
+      if (this.behavior !== 'dog_bed') {
       if (Math.abs(this.targetLocal.y - this.localPos.y) > 0.5) {
         const toOrFromRoof = this.targetLocal.y > UPPER_FLOOR_Y + 0.5 || this.localPos.y > UPPER_FLOOR_Y + 0.5;
         this.localPos.y = this.targetLocal.y;
-        if (toOrFromRoof) {
-          this.localPos.x = this.targetLocal.y > UPPER_FLOOR_Y + 0.5 ? -0.95 : -0.35;
-          this.localPos.z = this.targetLocal.y > UPPER_FLOOR_Y + 0.5 ? 0.55 : 0.95;
-        } else {
-          this.localPos.x = -0.3;
-          this.localPos.z = 1.4;
-        }
+        const [sx, sz] = this._findFreeSpot(
+          toOrFromRoof ? -0.45 : 0.0,
+          toOrFromRoof ? 0.65 : 0.65,
+          this.localPos.y
+        );
+        this.localPos.x = sx;
+        this.localPos.z = sz;
+      }
+
+      // Ensure dog never gets stuck inside a newly closed door or furniture collider
+      if (!this._canStandAt(this.localPos.x, this.localPos.z, this.localPos.y)) {
+        const [sx, sz] = this._findFreeSpot(this.localPos.x, this.localPos.z, this.localPos.y);
+        this.localPos.x = sx;
+        this.localPos.z = sz;
       }
 
       const dx = this.targetLocal.x - this.localPos.x;
       const dz = this.targetLocal.z - this.localPos.z;
       const dist = Math.hypot(dx, dz);
       if (dist > 0.22) {
-        const spd = 1.65;
-        this.localPos.x += (dx / dist) * spd * dt;
-        this.localPos.z += (dz / dist) * spd * dt;
-        this.group.rotation.y = Math.atan2(-dx, -dz);
-        isMoving = true;
-      } else if (this.behavior === 'window') {
-        this.group.rotation.y = 0;
+        const spd = 1.55;
+        const stepX = (dx / dist) * spd * dt;
+        const stepZ = (dz / dist) * spd * dt;
+        const prevX = this.localPos.x;
+        const prevZ = this.localPos.z;
+        let moved = false;
+        if (this._canStandAt(this.localPos.x + stepX, this.localPos.z, this.localPos.y)) {
+          this.localPos.x += stepX;
+          moved = true;
+        }
+        if (this._canStandAt(this.localPos.x, this.localPos.z + stepZ, this.localPos.y)) {
+          this.localPos.z += stepZ;
+          moved = true;
+        }
+        const stepDist = Math.hypot(this.localPos.x - prevX, this.localPos.z - prevZ);
+        const anchorProg = Math.hypot(this.localPos.x - this._stuckAnchor.x, this.localPos.z - this._stuckAnchor.z);
+        if (anchorProg >= 0.05) {
+          this._stuckTimer = 0;
+          this._stuckAnchor.copy(this.localPos);
+        } else {
+          this._stuckTimer += dt;
+        }
+
+        if (moved && stepDist > 0.002 && this._stuckTimer < 0.5) {
+          this.group.rotation.y = Math.atan2(-dx, -dz);
+          isMoving = true;
+        } else {
+          // r26 (owner #16): blocked by wall or furniture -> stop walk animation & re-path or idle
+          isMoving = false;
+          if (!moved || this._stuckTimer >= 0.5) {
+            this._stuckTimer = 0;
+            this._stuckAnchor.copy(this.localPos);
+            const fy = this.localPos.y;
+            let picked = null;
+            const baseAng = Math.atan2(dz, dx) + Math.PI; // prefer turning away from obstacle
+            for (const tryDist of [0.75, 1.25, 0.45]) {
+              for (let k = 0; k < 8; k++) {
+                const a = baseAng + (k * Math.PI) / 4;
+                const tx = this.localPos.x + Math.cos(a) * tryDist;
+                const tz = this.localPos.z + Math.sin(a) * tryDist;
+                const mx = this.localPos.x + Math.cos(a) * (tryDist * 0.5);
+                const mz = this.localPos.z + Math.sin(a) * (tryDist * 0.5);
+                if (this._canStandAt(mx, mz, fy) && this._canStandAt(tx, tz, fy)) {
+                  picked = [tx, tz];
+                  break;
+                }
+              }
+              if (picked) break;
+            }
+            if (this.behavior !== 'to_dog_bed') {
+              if (picked) {
+                this.targetLocal.set(picked[0], fy, picked[1]);
+                this.behavior = 'wander';
+                this.behaviorTimer = 5;
+              } else {
+                this.targetLocal.copy(this.localPos);
+                this.behavior = 'sit';
+                this.behaviorTimer = 3;
+              }
+            }
+          }
+        }
+      } else {
+        this._stuckTimer = 0;
+        this._stuckAnchor.copy(this.localPos);
+        if (this.behavior === 'window') this.group.rotation.y = 0;
       }
 
       this.group.position.copy(this.localPos); this.group.position.x *= BODY_SCALE_X;
+      }
     }
+    this.isWalking = isMoving;
 
     // Animations + gentle breathing
     const happyWag = (state.dogNeeds.happiness / 100) * 0.55 + (this.behavior === 'alert' || this.behavior === 'roof_play' ? 0.4 : 0.12);
@@ -443,6 +661,18 @@ export class DogCompanion {
     if (this.stumbleTimer > 0) {
       this.bodyGroup.rotation.z = Math.sin(this.stumbleTimer * 24) * 0.30;
       this.bodyGroup.position.y = 0;
+    } else if (this.isSwimming) {
+      // Dog-paddle posture: head, neck & top of back cleanly above water, gentle paddling bob
+      this.bodyGroup.position.y = 0;
+      this.bodyGroup.rotation.x = 0.16;
+      this.bodyGroup.rotation.z = Math.sin(t * 3.8) * 0.04;
+      this.headGroup.rotation.x = -0.10 + Math.sin(t * 3.0) * 0.04;
+    } else if (!isMoving && this.behavior === 'dog_bed') {
+      // Cozy curled/lying pose in his round dog bed: torso resting flush on cushion, legs tucked cleanly
+      this.bodyGroup.position.y = -0.22;
+      this.bodyGroup.rotation.z = 0.14;
+      this.bodyGroup.rotation.x = 0.04;
+      this.headGroup.rotation.x = 0.22 + Math.sin(t * 1.4) * 0.03;
     } else if (!isMoving && this.behavior === 'hide_storm') {
       // Crouched flat & shivering under the bed
       this.bodyGroup.position.y = -0.24;
@@ -467,11 +697,18 @@ export class DogCompanion {
     }
 
     if (isMoving) {
-      this.walkPhase += dt * 11;
-      this.legs[0].rotation.x = Math.sin(this.walkPhase) * 0.55;
-      this.legs[1].rotation.x = -Math.sin(this.walkPhase) * 0.55;
-      this.legs[2].rotation.x = -Math.sin(this.walkPhase) * 0.55;
-      this.legs[3].rotation.x = Math.sin(this.walkPhase) * 0.55;
+      this.walkPhase += dt * (this.isSwimming ? 15 : 11);
+      const amp = this.isSwimming ? 0.68 : 0.55;
+      this.legs[0].rotation.x = Math.sin(this.walkPhase) * amp;
+      this.legs[1].rotation.x = -Math.sin(this.walkPhase) * amp;
+      this.legs[2].rotation.x = -Math.sin(this.walkPhase) * amp;
+      this.legs[3].rotation.x = Math.sin(this.walkPhase) * amp;
+    } else if (this.behavior === 'dog_bed') {
+      // Tuck paws neatly forward/under so zero legs clip down through the cushion/mattress
+      this.legs[0].rotation.x = -1.35;
+      this.legs[1].rotation.x = -1.35;
+      this.legs[2].rotation.x = 1.35;
+      this.legs[3].rotation.x = 1.35;
     } else {
       for (const l of this.legs) l.rotation.x *= 0.85;
     }

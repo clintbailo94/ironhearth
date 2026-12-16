@@ -1,0 +1,100 @@
+{
+  "tracks": [
+    {
+      "file": "serene_01_dawn.mp3",
+      "title": "Dawn Over Open Water",
+      "mood": "serene",
+      "use": ["background"]
+    },
+    {
+      "file": "serene_02_starlit.mp3",
+      "title": "Starlit Night Watch",
+      "mood": "serene",
+      "use": ["background"]
+    },
+    {
+      "file": "serene_03_sailing.mp3",
+      "title": "Gentle Sailing",
+      "mood": "serene",
+      "use": ["background"]
+    },
+    {
+      "file": "serene_04_rainy_cabin.mp3",
+      "title": "Rainy Cabin",
+      "mood": "serene",
+      "use": ["background"]
+    },
+    {
+      "file": "serene_05_sunset_deck.mp3",
+      "title": "Sunset on the Deck",
+      "mood": "serene",
+      "use": ["background"]
+    },
+    {
+      "file": "serene_06_homeward.mp3",
+      "title": "Homeward Horizon",
+      "mood": "serene",
+      "use": ["background"]
+    },
+    {
+      "file": "radio_01_lofi_breeze.mp3",
+      "title": "Harbor Lo-Fi Breeze",
+      "mood": "radio",
+      "use": ["radio"]
+    },
+    {
+      "file": "radio_02_acoustic_sunbeam.mp3",
+      "title": "Acoustic Sunbeam",
+      "mood": "radio",
+      "use": ["radio"]
+    },
+    {
+      "file": "radio_03_piano_pop_drift.mp3",
+      "title": "Morning Piano Drift",
+      "mood": "radio",
+      "use": ["radio"]
+    },
+    {
+      "file": "radio_04_warm_vinyl.mp3",
+      "title": "Warm Vinyl Waves",
+      "mood": "radio",
+      "use": ["radio"]
+    },
+    {
+      "file": "radio_05_guitar_stroll.mp3",
+      "title": "Seaside Guitar Stroll",
+      "mood": "radio",
+      "use": ["radio"]
+    },
+    {
+      "file": "radio_06_city_lights_lofi.mp3",
+      "title": "Distant Harbor Lights",
+      "mood": "radio",
+      "use": ["radio"]
+    },
+    {
+      "file": "tv_01_first_voyage.mp3",
+      "title": "First Voyage",
+      "mood": "cinematic",
+      "use": ["tv"]
+    },
+    {
+      "file": "tv_02_distant_memory.mp3",
+      "title": "Distant Memory",
+      "mood": "cinematic",
+      "use": ["tv"]
+    },
+    {
+      "file": "tv_03_storm_and_clear.mp3",
+      "title": "Through the Storm",
+      "mood": "cinematic",
+      "use": ["tv"]
+    },
+    {
+      "file": "tv_04_reunion_sky.mp3",
+      "title": "Under the Reunion Sky",
+      "mood": "cinematic",
+      "use": ["tv"]
+    }
+  ]
+}

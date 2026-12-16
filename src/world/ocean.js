@@ -8,6 +8,16 @@ import * as THREE from 'three';
 export const SEA_LEVEL = 0.42;
 const G = 9.81;
 
+export const SEA_STATES = {
+  auto:       { label: 'Auto (Matches Weather)', amp: null },
+  calm:       { label: 'Calm (Glassy / Summer)', amp: 0.07 },
+  gentle:     { label: 'Gentle Swell',           amp: 0.24 },
+  moderate:   { label: 'Moderate Seas',          amp: 0.58 },
+  rough:      { label: 'Rough Seas',             amp: 1.10 },
+  very_rough: { label: 'Very Rough Seas',        amp: 1.80 },
+  storm:      { label: 'Storm (Giant Waves)',    amp: 2.70 },
+};
+
 // dirX, dirZ, wavelength (m), amplitude (m) at full storm
 const WAVES = [
   [1.0, 0.35, 62, 1.15],
@@ -50,7 +60,7 @@ const VERT = /* glsl */ `
       float f = k * (dot(d, p) - uC[i] * uTime);
       float S = sin(f);
       float C = cos(f);
-      float Q = uSteep / (k * max(uW[i].w, 0.001) * float(NW));
+      float Q = uSteep / (k * max(A, 0.001) * float(NW));
       disp.x += Q * A * d.x * C;
       disp.z += Q * A * d.y * C;
       disp.y += A * S;
@@ -78,6 +88,10 @@ const FRAG = /* glsl */ `
   uniform sampler2D tSkyNight;
   uniform float uNight;
   uniform float uSkyBright;
+  uniform float uClearSky;
+  uniform float uSummerMix;
+  uniform vec3 uSkyZenith;
+  uniform vec3 uSkyHoriz;
   uniform vec3 uDeep;
   uniform vec3 uShallow;
   uniform vec3 uSunDir;
@@ -91,6 +105,7 @@ const FRAG = /* glsl */ `
   uniform vec2 uTankFwd;
   uniform float uTankSpeed;
   uniform float uHullCut;
+  uniform mat4 uInvTankMat;
   uniform float uFlash;
   uniform vec3 uFogColor;
   uniform float uFogDensity;
@@ -107,17 +122,20 @@ const FRAG = /* glsl */ `
     vec2 uv = vec2(atan(r.z, r.x) * 0.15915494 + 0.5, 1.0 - acos(clamp(r.y, -1.0, 1.0)) * 0.31830989);
     vec3 a = texture2D(tSkyDay, uv).rgb;
     vec3 b = texture2D(tSkyNight, uv).rgb;
-    return mix(a, b, uNight) * uSkyBright;
+    vec3 stormSky = mix(a, b, uNight) * uSkyBright;
+    if (uClearSky <= 0.001) return stormSky;
+    float h = clamp(r.y, 0.0, 1.0);
+    vec3 clearSky = mix(uSkyHoriz, uSkyZenith, pow(h, 0.55));
+    float sunAmt = max(dot(normalize(r), normalize(uSunDir)), 0.0);
+    clearSky += uSunCol * pow(sunAmt, 10.0) * 0.28 * (1.0 - uNight);
+    return mix(stormSky, clearSky, uClearSky);
   }
 
   void main() {
-    // r14 (owner): in a big storm the waves rose through the cabin floor. While the player is inside,
-    // drop any sea surface inside the hull footprint (main body + narrower rear bump box).
+    // r27c: exact 3D boat-local hull cutout — ONLY active while camera is inside the boat (invisible from outside!)
     if (uHullCut > 0.5) {
-      vec2 hr = vWorld.xz - uTank.xz;
-      float hAlong = dot(hr, uTankFwd);
-      float hSide = abs(hr.x * uTankFwd.y - hr.y * uTankFwd.x);
-      if ((hSide < 1.47 && hAlong > -4.5 && hAlong < 4.9) || (hSide < 1.02 && hAlong > -5.85 && hAlong < -4.4)) discard;
+      vec3 lp = (uInvTankMat * vec4(vWorld, 1.0)).xyz;
+      if (abs(lp.x) < 2.23 && lp.z > -1.70 && lp.z < 3.82 && lp.y > -4.0 && lp.y < 4.65) discard;
     }
     vec3 N = normalize(vNormal);
     vec2 uv1 = vWorld.xz * 0.045 + uTime * vec2(0.021, 0.014);
@@ -135,15 +153,33 @@ const FRAG = /* glsl */ `
     R.y = abs(R.y);
     vec3 refl = skyAt(R);
 
-    // body colour: deep storm teal, glowing green-teal where light passes through the wave tops
+    // body colour: deep storm teal by day, realistically near pitch-black at night;
+    // in Summer / Clear daytime: clear blue-to-turquoise/greenish ocean (lighter near the boat, deeper blue further out)
     float crestH = clamp(vHeight / max(uAmp * 1.6, 0.2) * 0.5 + 0.5, 0.0, 1.0);
     float back = pow(max(dot(V, -normalize(uSunDir + vec3(0.0, 0.4, 0.0))), 0.0), 2.0);
-    vec3 body = uDeep + uShallow * (crestH * crestH * (0.55 + back * 0.8)) * (1.0 - uNight * 0.6);
-    vec3 col = mix(body, refl, clamp(fres * 0.85, 0.0, 1.0));
+    float daySea = mix(1.0, 0.05, uNight);
+    vec3 stormBody = (uDeep + uShallow * (crestH * crestH * (0.55 + back * 0.8)) * (1.0 - uNight * 0.88)) * daySea;
+    vec3 body = stormBody;
+    if (uClearSky > 0.001) {
+      float boatDist = length(vWorld.xz - uTank.xz);
+      float nearFactor = 1.0 - smoothstep(10.0, 90.0, boatDist);
+      vec3 nearTurq = mix(vec3(0.02, 0.34, 0.44), vec3(0.03, 0.44, 0.48), uSummerMix);
+      vec3 farBlue  = mix(vec3(0.01, 0.12, 0.32), vec3(0.01, 0.16, 0.40), uSummerMix);
+      vec3 clearBody = mix(farBlue, nearTurq, nearFactor);
+      clearBody += vec3(0.04, 0.28, 0.28) * (crestH * (0.45 + back * 0.75)) * (1.0 - uNight);
+      clearBody *= daySea;
+      body = mix(stormBody, clearBody, uClearSky);
+    }
+    vec3 col = mix(body, refl, clamp(fres * mix(0.85, 0.68, uClearSky), 0.0, 1.0));
 
-    // sun / moon glitter
+    // sun / moon glitter (extra crisp sparkling highlights in Summer / Clear)
     float spec = pow(max(dot(R, normalize(uSunDir)), 0.0), 220.0);
     col += uSunCol * spec * uSunStrength * 2.2;
+    if (uClearSky > 0.001) {
+      float sparkle = pow(max(dot(R, normalize(uSunDir)), 0.0), 42.0) * (0.35 + 0.65 * clamp(n1.z * 0.5 + 0.5, 0.0, 1.0));
+      float glint = pow(max(dot(R, normalize(uSunDir)), 0.0), 340.0);
+      col += uSunCol * (sparkle * 0.55 + glint * 3.2) * uSunStrength * uClearSky * (1.0 - uNight);
+    }
 
     // warm lamp glints from the tank (the orange shimmer behind the boat)
     vec3 La = uLampA - vWorld;
@@ -152,21 +188,26 @@ const FRAG = /* glsl */ `
     float gb = pow(max(dot(R, normalize(Lb)), 0.0), 26.0) / (1.0 + dot(Lb, Lb) * 0.006);
     col += uLampCol * (ga + gb) * uLamp * (0.6 + n1.x * 0.4);
 
-    // foam: wave crests + churned water around/behind the hull
+    // foam: wave crests + twin catamaran hull wakes
     float foamNoise = clamp(n1.z * 0.5 + n2.z * 0.5, 0.0, 1.0);
     float crest = smoothstep(0.18, 0.75, vCrest + (n1.x + n2.y) * 0.18) * smoothstep(0.0, 0.5, uAmp);
     vec2 rel = vWorld.xz - uTank.xz;
     float along = dot(rel, uTankFwd);
-    float side = abs(rel.x * uTankFwd.y - rel.y * uTankFwd.x);
-    float e = (side * side) / 17.0 + (along * along) / 95.0;
+    float signedSide = rel.x * uTankFwd.y - rel.y * uTankFwd.x;
+    float sideP = abs(signedSide - 1.54);
+    float sideS = abs(signedSide + 1.54);
+    float sideH = min(sideP, sideS);
+    float e = (sideH * sideH) / 2.4 + (along * along) / 36.0;
     float fh = foamNoiseHull(vWorld.xz);
-    float ew = e + (fh - 0.5) * 0.6 + n1.y * 0.25;
-    float ring = smoothstep(0.5, 0.62, ew) * (1.0 - smoothstep(0.7, 1.05, ew));
-    float hull = ring * smoothstep(0.45, 0.8, fh + n2.x * 0.4) * (0.25 + 0.6 * smoothstep(0.0, 8.0, along));
-    float wake = smoothstep(6.0, 60.0, -along) * (1.0 - smoothstep(0.0, 0.5 + abs(along) * 0.18, side)) * (1.0 - smoothstep(40.0, 120.0, -along));
-    float churn = clamp(hull * (0.3 + uTankSpeed * 0.35) + wake * uTankSpeed * 0.35 * smoothstep(0.35, 0.8, fh), 0.0, 1.0);
+    float ew = e + (fh - 0.5) * 0.5 + n1.y * 0.2;
+    float ring = smoothstep(0.45, 0.62, ew) * (1.0 - smoothstep(0.7, 1.08, ew));
+    float hull = ring * smoothstep(0.42, 0.8, fh + n2.x * 0.4) * (0.3 + 0.65 * smoothstep(-2.0, 7.5, along));
+    float wakeP = smoothstep(5.5, 58.0, -along) * (1.0 - smoothstep(0.0, 0.55 + abs(along) * 0.14, sideP));
+    float wakeS = smoothstep(5.5, 58.0, -along) * (1.0 - smoothstep(0.0, 0.55 + abs(along) * 0.14, sideS));
+    float wake = max(wakeP, wakeS) * (1.0 - smoothstep(38.0, 115.0, -along));
+    float churn = clamp(hull * (0.32 + uTankSpeed * 0.35) + wake * uTankSpeed * 0.4 * smoothstep(0.35, 0.8, fh), 0.0, 1.0);
     float foam = clamp(crest * (0.35 + foamNoise * 0.9) + churn * (0.4 + foamNoise), 0.0, 1.0);
-    vec3 foamCol = vec3(0.78, 0.86, 0.9) * (0.45 + 0.55 * (1.0 - uNight * 0.7)) * (0.7 + ndv * 0.3);
+    vec3 foamCol = vec3(0.78, 0.86, 0.9) * (0.06 + 0.94 * (1.0 - uNight)) * (0.7 + ndv * 0.3);
     col = mix(col, foamCol, foam * 0.85);
 
     col += vec3(0.6, 0.75, 1.0) * uFlash * (0.25 + fres * 0.6);
@@ -185,6 +226,7 @@ const SKY_FRAG = /* glsl */ `
   uniform sampler2D tSkyNight;
   uniform float uNight;
   uniform float uSkyBright;
+  uniform float uClearSky;
   uniform float uAlpha;
   uniform float uFlash;
   uniform float uGain;
@@ -200,7 +242,7 @@ const SKY_FRAG = /* glsl */ `
     col *= uGain;
     // melt into the fog at the horizon
     col = mix(uFogColor, col, smoothstep(-0.02, 0.2, r.y));
-    gl_FragColor = vec4(col, uAlpha);
+    gl_FragColor = vec4(col, uAlpha * (1.0 - uClearSky));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -209,8 +251,8 @@ const SKY_FRAG = /* glsl */ `
 export class Ocean {
   constructor(scene, skyGroup, quality = 'medium') {
     this.scene = scene;
-    this.visible = 0; // blended 0..1
-    this.target = 0;
+    this.visible = 1; // 100% sea-based catamaran engine: ocean always visible
+    this.target = 1;
     this.time = 0;
     this.amp = 0.6;
     this.low = quality === 'low';
@@ -244,6 +286,10 @@ export class Ocean {
       tSkyNight: { value: this.skyNight },
       uNight: { value: 0 },
       uSkyBright: { value: 1 },
+      uClearSky: { value: 0 },
+      uSummerMix: { value: 0 },
+      uSkyZenith: { value: new THREE.Color(0x1668c4) },
+      uSkyHoriz: { value: new THREE.Color(0x90d8fa) },
       uDeep: { value: new THREE.Color(0x021a22) },
       uShallow: { value: new THREE.Color(0x167f74) },
       uSunDir: { value: new THREE.Vector3(0.3, 0.5, -0.8).normalize() },
@@ -255,7 +301,8 @@ export class Ocean {
       uLamp: { value: 0 },
       uTank: { value: new THREE.Vector3() },
       uTankFwd: { value: new THREE.Vector2(0, -1) },
-      uHullCut: { value: 0 },
+      uHullCut: { value: 1 },
+      uInvTankMat: { value: new THREE.Matrix4() },
       uTankSpeed: { value: 0 },
       uFlash: { value: 0 },
       uFogColor: { value: new THREE.Color(0x203040) },
@@ -287,7 +334,7 @@ export class Ocean {
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -1;
-    this.mesh.visible = false;
+    this.mesh.visible = true;
     this.mesh.position.y = SEA_LEVEL;
     scene.add(this.mesh);
 
@@ -297,6 +344,7 @@ export class Ocean {
       tSkyNight: this.uniforms.tSkyNight,
       uNight: this.uniforms.uNight,
       uSkyBright: this.uniforms.uSkyBright,
+      uClearSky: this.uniforms.uClearSky,
       uFlash: this.uniforms.uFlash,
       uGain: this.uniforms.uGain,
       uFogColor: this.uniforms.uFogColor,
@@ -322,7 +370,7 @@ export class Ocean {
       })
     );
     this.skyDome.renderOrder = -2;
-    this.skyDome.visible = false;
+    this.skyDome.visible = true;
     skyGroup.add(this.skyDome);
   }
 
@@ -352,37 +400,44 @@ export class Ocean {
   }
 
   update(dt, o) {
-    this.visible += (this.target - this.visible) * Math.min(1, dt * 0.6);
-    if (this.target === 0 && this.visible < 0.01) this.visible = 0;
-    const on = this.visible > 0.002;
-    this.mesh.visible = on;
-    this.skyDome.visible = on;
-    if (!on) return;
+    dt = Math.max(0, Math.min(0.1, dt || 0));
+    this.visible = 1;
+    this.mesh.visible = true;
+    this.skyDome.visible = true;
     this.time += dt;
     const u = this.uniforms;
     u.uTime.value = this.time;
-    // storm strength from the weather; the open ocean always keeps a heavy swell
+    // storm strength from weather or user sea-state override
     const ampTarget = o.storm;
-    this.amp += (ampTarget - this.amp) * Math.min(1, dt * 0.15);
+    const rate = o.instant ? 1 : Math.min(1, dt * 0.45);
+    this.amp += (ampTarget - this.amp) * rate;
     u.uAmp.value = this.amp * this.visible;
-    u.uSteep.value = 0.55 + this.amp * 0.35;
+    u.uSteep.value = Math.min(0.88, 0.32 + Math.min(this.amp, 2.5) * 0.22);
     u.uGain.value = o.gain;
     u.uNight.value = o.night;
     u.uSkyBright.value = o.skyBright;
+    const clearTarget = o.clearSky != null ? o.clearSky : 0;
+    u.uClearSky.value = o.instant ? clearTarget : u.uClearSky.value + (clearTarget - u.uClearSky.value) * Math.min(1, dt * 3.0);
+    if (o.summerMix != null) u.uSummerMix.value = o.summerMix;
+    if (o.skyZenith) u.uSkyZenith.value.copy(o.skyZenith);
+    if (o.skyHoriz) u.uSkyHoriz.value.copy(o.skyHoriz);
+    if (o.sunCol) u.uSunCol.value.copy(o.sunCol);
     u.uSunDir.value.copy(o.sunDir);
     u.uSunStrength.value = o.sunStrength;
     u.uFlash.value = o.flash;
     u.uFogColor.value.copy(o.fogColor);
-    u.uFogDensity.value = o.fogDensity * 0.55;
+    u.uFogDensity.value = o.fogDensity * (u.uClearSky.value > 0.5 ? 0.45 : 0.55);
     u.uTank.value.copy(o.tankPos);
     u.uTankFwd.value.set(o.tankFwd.x, o.tankFwd.z).normalize();
     u.uTankSpeed.value = Math.min(1, o.tankSpeed / 3.6);
-    u.uHullCut.value = o.hullCut || 0;
+    u.uHullCut.value = o.hullCut != null ? o.hullCut : 1;
+    if (o.invTankMat) u.uInvTankMat.value.copy(o.invTankMat);
     u.uLampA.value.copy(o.lampA);
     u.uLampB.value.copy(o.lampB);
     u.uLamp.value = o.lamp;
     // the grid follows the camera, snapped so the waves don't swim
     this.mesh.position.set(Math.round(o.camPos.x / 4) * 4, SEA_LEVEL, Math.round(o.camPos.z / 4) * 4);
     this.skyUniforms.uAlpha.value = Math.min(1, this.visible * 1.2);
+    this.skyDome.visible = u.uClearSky.value < 0.98;
   }
 }

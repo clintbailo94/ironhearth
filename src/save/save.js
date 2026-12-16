@@ -44,7 +44,14 @@ export function loadSavedGame() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (parsed?.state?.config) {
+      const bt = parsed.state.config.boatType;
+      if (bt !== 'catamaran' && bt !== 'trawler') {
+        parsed.state.config.boatType = 'catamaran';
+      }
+    }
+    return parsed;
   } catch {
     return null;
   }

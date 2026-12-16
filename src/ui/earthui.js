@@ -1,9 +1,9 @@
 // Real-Earth map UI: minimap (top-right) + full-screen map (M). World view from the climate/terrain
 // raster, detailed procedural tiles when zoomed in, 3,000+ real cities, search, route + ETA by gear.
 
-import { landColour, compassWord } from './mapui.js?v=20261213230418';
-import { K, CLASS_COLOURS, CLASS_PATTERN, GEAR_MPH, GEAR_MPS, SEA_MPS, wrapLon, warpLatLon, haversine } from '../world/earth.js?v=20261213230418';
-import { noise2D } from '../world/noise.js?v=20261213230418';
+import { landColour, compassWord } from './mapui.js?v=20261216200440';
+import { K, CLASS_COLOURS, CLASS_PATTERN, GEAR_MPH, GEAR_MPS, SEA_MPS, wrapLon, warpLatLon, haversine } from '../world/earth.js?v=20261216200440';
+import { noise2D } from '../world/noise.js?v=20261216200440';
 
 const TILE = 128;
 const LEVELS = [8, 16, 32, 64, 128, 256, 512, 1024];
@@ -100,7 +100,7 @@ export class EarthMapUI {
           <div class="map-sec-title">SELECTED PLACE</div>
           <div id="map-sel">Tap a city on the map, or search for one.</div>
           <div class="map-btns">
-            <button id="map-go" disabled>Drive here</button>
+            <button id="map-go" disabled>Sail here</button>
             <button id="map-cancel" disabled>Cancel trip</button>
           </div>
           <div class="map-legend" id="map-legend"></div>
@@ -643,7 +643,27 @@ export class EarthMapUI {
         best = c;
       }
     }
-    this._select(best);
+    if (best) {
+      this._inlandNotice = null;
+      this._select(best);
+    } else {
+      // Check if user clicked inland / landlocked area — show clear "no sea route" message instead of starting a land route
+      const wx = cx + (px - rect.width / 2) * mpp;
+      const wy = cy + (py - rect.height / 2) * mpp;
+      const clickLat = Math.max(-85, Math.min(85, -wy / K));
+      const clickLon = wrapLon(wx / K);
+      const cl = this.earth.classAt(clickLat, clickLon);
+      const isSea = cl === 0 || cl === 1;
+      this.selected = null;
+      this._preview = null;
+      if (!isSea) {
+        const country = this.earth.countryAt(clickLat, clickLon);
+        this._inlandNotice = { lat: clickLat, lon: clickLon, country };
+      } else {
+        this._inlandNotice = null;
+      }
+      this._refreshPanel(true);
+    }
   }
 
   _select(c) {
@@ -720,16 +740,21 @@ export class EarthMapUI {
       let line;
       if (pv) {
         const times = GEAR_MPS.map((v) => fmtTime(pv.land / v + pv.sea / Math.min(v, SEA_MPS)));
-        line = `${fmtKm(pv.dist)} by route${pv.sea > 1000 ? `, ${fmtKm(pv.sea)} of it afloat (8 mph max)` : ''}<br>Non-stop: ${times[2]} at 25 mph · ${times[1]} at 10 mph · ${times[0]} at 2.5 mph`;
+        line = `${fmtKm(pv.dist)} by sea route<br>Non-stop: ${times[2]} at 18 mph · ${times[1]} at 10 mph · ${times[0]} at 4 mph`;
       } else if (this.selEl.textContent.includes('Working')) {
         return;
       } else {
-        line = `${fmtKm(straight)} as the crow flies · no route found`;
+        line = `${fmtKm(straight)} straight line<br><span class="map-no-route">No sea route available — cannot reach this location by ocean-only voyage.</span>`;
       }
       this.selEl.innerHTML = `<b>${esc(s.name)}</b>, ${esc(s.country)}${s.cap ? ' (capital)' : ''}<br>Population ${fmtPop(s.pop)}<br>${line}`;
       this.goBtn.disabled = !pv || J.destId === s.id;
+    } else if (this._inlandNotice) {
+      const n = this._inlandNotice;
+      const where = n.country ? `Inland (${esc(n.country)})` : 'Inland location';
+      this.selEl.innerHTML = `<b>${where}</b><br><span class="map-no-route">No sea route — vessels can only sail to coastal ports with an open-ocean sea link.</span>`;
+      this.goBtn.disabled = true;
     } else {
-      this.selEl.textContent = 'Tap a city on the map, or search for one.';
+      this.selEl.textContent = 'Tap a coastal port on the map, or search for one.';
       this.goBtn.disabled = true;
     }
   }

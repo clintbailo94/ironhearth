@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script>(function(){var B='20261213230418';try{fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(!j||!j.v||j.v===B)return;var k='ih-reload-'+j.v;if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1');var u=new URL(location.href);u.searchParams.set('v',j.v);location.replace(u.toString());}).catch(function(){});}catch(e){}})();</script>
+  <script>(function(){var B='20261216200440';try{fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(!j||!j.v||j.v===B)return;var k='ih-reload-'+j.v;if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1');var u=new URL(location.href);u.searchParams.set('v',j.v);location.replace(u.toString());}).catch(function(){});}catch(e){}})();</script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>IRONHEARTH 3D — Post-Apocalyptic House-Tank</title>
+  <title>IRONHEARTH 3D — 50ft Ocean Catamaran</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23c23b1e'/><text x='16' y='23' font-size='18' text-anchor='middle' fill='%23fff' font-family='sans-serif' font-weight='bold'>I</text></svg>" />
-  <link rel="stylesheet" href="./style.css?v=20261213230418" />
+  <link rel="stylesheet" href="./style.css?v=20261216200440" />
   <script type="importmap">
     {
       "imports": {
@@ -66,7 +66,7 @@
       <div class="need-list" id="hud-player-bars"></div>
       <div class="needs-section-title dog-title" id="hud-dog-title">DOG · RUSTY</div>
       <div class="need-list" id="hud-dog-bars"></div>
-      <div class="room-badge" id="hud-room-badge">Driving Room</div>
+      <div class="room-badge" id="hud-room-badge">Saloon</div>
     </aside>
 
     <!-- Bottom-left event log -->
@@ -86,7 +86,7 @@
       </button>
       <button class="gear-pill glass" id="gear-pill" title="Change gear (keys 1 / 2 / 3)">
         <span class="drive-sub">GEAR [1 2 3]</span>
-        <span class="gear-val" id="gear-val">1 · 2.5 mph</span>
+        <span class="gear-val" id="gear-val">1 · 4 mph</span>
       </button>
       </div>
     </div>
@@ -95,9 +95,9 @@
     <div class="hud-inv glass" id="hud-inv">
       <div class="inv-cell"><span>FOOD</span><strong id="inv-food">12</strong></div>
       <div class="inv-cell"><span>WATER</span><strong id="inv-water">64 L</strong></div>
-      <div class="inv-cell"><span>AMMO</span><strong id="inv-ammo">48</strong></div>
+      <div class="inv-cell hidden"><span>AMMO</span><strong id="inv-ammo">0</strong></div>
       <div class="inv-cell"><span>PARTS</span><strong id="inv-parts">8</strong></div>
-      <div class="inv-cell"><span>MEDS</span><strong id="inv-meds">3</strong></div>
+      <div class="inv-cell"><span>MEDS</span><strong id="inv-meds">6</strong></div>
     </div>
 
     <!-- Mobile Touch Controls (auto-shown on touch/narrow viewports) -->
@@ -131,32 +131,59 @@
     </div>
   </div>
 
-  <!-- r15: SIGN-IN SCREEN (first thing players see) -->
+  <!-- SCREEN 1: SIGN-IN / SIGN-UP SCREEN -->
   <div id="login-screen" class="modal-backdrop">
     <div class="login-card glass">
       <div class="brand-lg">IRONHEARTH <span>3D</span></div>
-      <p class="subtitle">First-person post-apocalyptic polar snow-cruiser survival</p>
+      <p class="subtitle">Sign in or sign up to sync your ocean voyage across devices</p>
       <div class="gacct gacct-login" data-gacct></div>
-      <button id="btn-login-skip" type="button" class="btn-secondary login-skip">Play without signing in</button>
-      <p class="login-note">Your journey is always saved on this device as well. <a href="privacy.html" target="_blank" rel="noopener">Privacy</a></p>
+      <button id="btn-login-skip" type="button" class="btn-secondary login-skip">Continue without signing in</button>
+      <p class="login-note">Your voyage is always saved on this device as well. <a href="privacy.html" target="_blank" rel="noopener">Privacy</a></p>
     </div>
   </div>
 
-  <!-- NEW GAME SETUP SCREEN -->
-  <div id="setup-screen" class="modal-backdrop">
+  <!-- SCREEN 2: MAIN MENU CHOICE (1. Continue Current Journey / 2. Start a New Journey) -->
+  <div id="menu-screen" class="modal-backdrop hidden">
+    <div class="login-card menu-card glass">
+      <div class="brand-lg">IRONHEARTH <span>3D</span></div>
+      <p class="subtitle">Cosy ocean living &amp; coastal sea voyages</p>
+      <div class="menu-choices">
+        <button id="btn-menu-continue" type="button" class="btn-primary menu-btn-main">
+          <span>Continue Current Journey</span>
+          <small id="menu-continue-note">Resume where you left off</small>
+        </button>
+        <button id="btn-menu-new" type="button" class="btn-secondary menu-btn-sub">
+          <span>Start a New Journey</span>
+          <small>Choose your boat, coastal port &amp; weather</small>
+        </button>
+        <button id="btn-menu-back" type="button" class="btn-secondary login-skip">← Back to Sign In</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCREEN 3: NEW JOURNEY SETUP SCREEN -->
+  <div id="setup-screen" class="modal-backdrop hidden">
     <div class="setup-card glass">
       <div class="setup-header">
         <div>
           <div class="brand-lg">IRONHEARTH <span>3D</span></div>
-          <p class="subtitle">First-person post-apocalyptic polar snow-cruiser survival</p>
+          <p class="subtitle">Choose your vessel, coastal departure port &amp; weather</p>
         </div>
+        <button id="btn-setup-back" type="button" class="btn-secondary">← Back</button>
         <button id="btn-continue-save" class="btn-secondary hidden">Continue Saved Journey</button>
       </div>
       <div class="gacct" data-gacct></div>
 
       <div class="setup-grid">
         <label>
-          <span>Survivor Name</span>
+          <span>Vessel / Boat Type</span>
+          <select id="opt-boat">
+            <option value="catamaran" selected>50ft Cruising Catamaran — Twin-hull, trampolines, flybridge</option>
+            <option value="trawler">Expedition Trawler Yacht — Navy steel hull, pilothouse &amp; mast</option>
+          </select>
+        </label>
+        <label>
+          <span>Captain Name</span>
           <input id="opt-survivor" type="text" value="Survivor" maxlength="20" />
         </label>
         <label>
@@ -164,34 +191,33 @@
           <input id="opt-dog" type="text" value="Rusty" maxlength="20" />
         </label>
         <label>
-          <span>Terrain</span>
+          <span>Sea Mode</span>
           <select id="opt-terrain">
-            <option value="world" selected>Real Earth Journey — real countries, cities &amp; distances (Default)</option>
-            <option value="polar">Frozen Polar Ice</option>
-            <option value="ash">Ash Wasteland</option>
-            <option value="city">Ruined City</option>
-            <option value="desert">Desert Dunes</option>
-            <option value="forest">Irradiated Forest</option>
-            <option value="jungle">Overgrown Jungle Ruins</option>
-            <option value="flooded">Flooded Coastline</option>
-            <option value="volcanic">Volcanic Badlands</option>
-            <option value="canyon">Red Canyon / Mesa</option>
-            <option value="swamp">Toxic Swamp</option>
-            <option value="highway">Abandoned Highway</option>
-            <option value="grassland">Grassland / Farmland</option>
-            <option value="mixed">Mixed (Rotates All 12 Terrains)</option>
+            <option value="world" selected>Coastal Earth Voyage — real coastal ports &amp; ocean routes (Default)</option>
+            <option value="flooded">Open Temperate Ocean</option>
+            <option value="polar">Arctic Sea &amp; Drift Ice</option>
+            <option value="jungle">Tropical Turquoise Sea</option>
+            <option value="ash">Stormy North Atlantic</option>
           </select>
         </label>
-        <label id="start-city-wrap">
-          <span>Start City (Earth Journey)</span>
-          <input id="opt-start-city" type="text" value="London" list="start-city-list" maxlength="40" autocomplete="off" />
-          <datalist id="start-city-list"></datalist>
+        <label id="start-city-wrap" class="port-picker-wrap">
+          <span>Coastal Departure Port</span>
+          <input id="opt-start-city" type="hidden" value="Southampton" />
+          <button id="btn-start-port-trigger" type="button" class="port-trigger" aria-haspopup="listbox" aria-expanded="false">
+            <span id="start-port-label">Southampton — United Kingdom</span>
+            <span class="port-caret">▾</span>
+          </button>
+          <div id="start-port-panel" class="port-dropdown-panel hidden" role="listbox">
+            <input id="start-port-search" type="search" class="port-search-input" placeholder="Search coastal port or country…" autocomplete="off" />
+            <div id="start-port-list" class="port-dropdown-list"></div>
+          </div>
         </label>
         <label>
           <span>Weather</span>
           <select id="opt-weather">
             <optgroup label="Standard">
               <option value="blizzard">Blizzard</option>
+              <option value="summer">Summer (Warm Sunny &amp; Calm Seas)</option>
               <option value="clear">Clear</option>
               <option value="snow">Snow</option>
               <option value="rain">Rain</option>
@@ -218,6 +244,18 @@
           </select>
         </label>
         <label>
+          <span>Sea State / Waves</span>
+          <select id="opt-sea-state">
+            <option value="auto" selected>Auto (Matches Weather)</option>
+            <option value="calm">Calm (Glassy / Summer)</option>
+            <option value="gentle">Gentle Swell</option>
+            <option value="moderate">Moderate Seas</option>
+            <option value="rough">Rough Seas</option>
+            <option value="very_rough">Very Rough Seas</option>
+            <option value="storm">Storm (Giant Waves)</option>
+          </select>
+        </label>
+        <label>
           <span>Extreme Events</span>
           <select id="opt-extreme-events">
             <option value="off">Off</option>
@@ -228,15 +266,6 @@
         <label>
           <span>Hurricane Intensity: <strong id="opt-hurricane-cat-val">Random (Cat 1–5)</strong></span>
           <input id="opt-hurricane-cat" type="range" min="0" max="5" step="1" value="0" />
-        </label>
-        <label>
-          <span>Zombies</span>
-          <select id="opt-zombies">
-            <option value="off">Off</option>
-            <option value="rare">Rare</option>
-            <option value="common" selected>Common</option>
-            <option value="horde">Horde</option>
-          </select>
         </label>
         <label>
           <span>Temperature</span>
@@ -265,8 +294,8 @@
       </div>
 
       <div class="setup-footer">
-        <div class="setup-hint" id="setup-hint">Uranium Reactor ∞ · Real-world journeys · Gears 2.5 / 10 / 25 mph · Floats at sea · <a href="privacy.html" target="_blank" rel="noopener" style="color:inherit">Privacy</a></div>
-        <button id="btn-start-game" class="btn-primary">LAUNCH IRONHEARTH</button>
+        <div class="setup-hint" id="setup-hint">2 Detailed Vessels (Catamaran &amp; Trawler) · Coastal Ocean Voyages · Fishing, Swimming &amp; Rare Sea Monsters · <a href="privacy.html" target="_blank" rel="noopener" style="color:inherit">Privacy</a></div>
+        <button id="btn-start-game" class="btn-primary">SET SAIL</button>
       </div>
     </div>
   </div>
@@ -343,6 +372,19 @@
             <option value="ultra">Ultra (Max Detail)</option>
           </select>
         </label>
+        <label>
+          <span>Visual Filter (Shader Pack)</span>
+          <select id="set-filter">
+            <option value="default" selected>Default</option>
+            <option value="cinematic">Cinematic (Bloom + DoF + Film Grain)</option>
+            <option value="warm_sunset">Warm Sunset</option>
+            <option value="cool_nordic">Cool Nordic</option>
+            <option value="vintage">Vintage</option>
+            <option value="noir">Noir (B&amp;W)</option>
+            <option value="dreamy">Dreamy (Soft Glow)</option>
+            <option value="vivid">Vivid</option>
+          </select>
+        </label>
         <label class="toggle-row">
           <span>Post-Processing FX</span>
           <input id="set-postfx" type="checkbox" checked />
@@ -375,6 +417,14 @@
           <span>Effects Volume</span>
           <input id="set-vol-effects" type="range" min="0" max="1" step="0.05" value="0.85" />
         </label>
+        <label class="toggle-row">
+          <span>Background Music</span>
+          <input id="set-music-on" type="checkbox" checked />
+        </label>
+        <label>
+          <span>Music Volume</span>
+          <input id="set-vol-music" type="range" min="0" max="1" step="0.05" value="0.45" />
+        </label>
         <label>
           <span>Muffle Intensity <strong id="set-muffle-val">100%</strong></span>
           <input id="set-muffle" type="range" min="0" max="1.5" step="0.05" value="1.0" />
@@ -405,6 +455,10 @@
         <label>
           <span>Weather</span>
           <select id="wp-weather"></select>
+        </label>
+        <label>
+          <span>Sea State / Waves</span>
+          <select id="wp-sea-state"></select>
         </label>
         <label>
           <span>Time of day <strong id="wp-time-val">12:00</strong></span>
@@ -445,6 +499,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=20261213230418"></script>
+  <script type="module" src="./src/main.js?v=20261216200440"></script>
 </body>
 </html>

@@ -56,6 +56,29 @@ const WEATHER_PROFILES = {
     hasLightning: false,
     sunMult: 0.85,
   },
+  summer: {
+    label: 'Summer (Calm Seas)',
+    count: 0,
+    color: 0xfff8e6,
+    size: 0.14,
+    fallSpeed: 1,
+    windX: 0.35,
+    windZ: 0.25,
+    fogDensity: 0.0024,
+    tempOffset: 16,
+    humidity: 0.42,
+    frostRate: 0.0,
+    wetness: 0.0,
+    windStrength: 0.08,
+    baseWindMph: 5,
+    baseBaro: 1024,
+    hasParticles: false,
+    hasLightning: false,
+    skyTint: 0x7cc8f5,
+    fogTint: 0xbce2f8,
+    skyTintStrength: 0.32,
+    sunMult: 1.28,
+  },
   clear: {
     label: 'Clear',
     count: 0,
@@ -337,7 +360,7 @@ const WEATHER_PROFILES = {
     sunMult: 0.26,
     isRainy: true,
     extreme: true,
-    hasDebris: true,
+    hasDebris: false,
     hasRainSheets: true,
     hasFlood: true,
   },
@@ -366,7 +389,7 @@ const WEATHER_PROFILES = {
     sunMult: 0.35,
     isRainy: true,
     extreme: true,
-    hasDebris: true,
+    hasDebris: false,
     hasRainSheets: true,
   },
   tornado_outbreak: {
@@ -394,7 +417,7 @@ const WEATHER_PROFILES = {
     skyTintStrength: 0.74,
     sunMult: 0.38,
     extreme: true,
-    hasDebris: true,
+    hasDebris: false,
   },
   ice_storm: {
     label: 'Whiteout Ice Storm',
@@ -446,7 +469,7 @@ const WEATHER_PROFILES = {
     skyTintStrength: 0.85,
     sunMult: 0.55,
     extreme: true,
-    hasDebris: true,
+    hasDebris: false,
   },
   haboob: {
     label: 'Haboob Dust Wall',
@@ -472,7 +495,7 @@ const WEATHER_PROFILES = {
     skyTintStrength: 0.86,
     sunMult: 0.38,
     extreme: true,
-    hasDebris: true,
+    hasDebris: false,
   },
   monsoon_flood: {
     label: 'Monsoon Flood',
@@ -526,7 +549,7 @@ const WEATHER_PROFILES = {
     skyTintStrength: 0.86,
     sunMult: 0.32,
     extreme: true,
-    hasDebris: true,
+    hasDebris: false,
   },
 };
 
@@ -1144,6 +1167,7 @@ export class WeatherSystem {
       const deb = new THREE.Mesh(new THREE.TorusGeometry(6.5 * cfg.scale, 2.2 * cfg.scale, 7, 16), debrisMat);
       deb.rotation.x = Math.PI / 2;
       deb.position.y = 2.2;
+      deb.visible = false; // r27c: open ocean — no land debris collar
       grp.add(deb);
       grp.visible = false;
       this.scene.add(grp);
@@ -1399,6 +1423,7 @@ export class WeatherSystem {
     const gdMat = new THREE.MeshStandardMaterial({ color: 0x5c4a38, roughness: 0.9 });
     this.groundDebrisMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.14, 0.42), gdMat, this.groundDebrisCount);
     this.groundDebrisMesh.frustumCulled = false;
+    this.groundDebrisMesh.visible = false; // r27c: open ocean — no ground debris
     this.groundDebrisData = [];
     for (let i = 0; i < this.groundDebrisCount; i++) {
       const side = i % 2 === 0 ? 1 : -1;
@@ -1741,12 +1766,8 @@ export class WeatherSystem {
       streakColor: p.color,
       streakDt: type === 'hurricane' ? 0.052 : 0.036,
       rainSheetsFactor: !!p.hasRainSheets && !isEye && !isAftermath ? 1.0 : 0.0,
-      hasDebris: !!p.hasDebris && !isEye && !isAftermath,
-      hasCars:
-        !!p.hasDebris &&
-        !isEye &&
-        !isAftermath &&
-        ((type === 'hurricane' && cat >= 4) || type === 'tornado_outbreak'),
+      hasDebris: false, // r27c: open ocean — no flying storm debris in any weather or sea state
+      hasCars: false,
       hasLightning: !!p.hasLightning && !isEye && !isAftermath,
       skyTint,
       fogTint,
@@ -1995,11 +2016,12 @@ export class WeatherSystem {
     this.splashMesh.visible = false; // r13 owner: no raindrop splash rings on the ground
     this.splashMat.color.setHex(this.current === 'acid_rain' ? 0x9dff85 : 0xd0ecff);
 
-    // Flying debris LOD
-    this.sheetMesh.visible = s.hasDebris;
-    this.barrelMesh.visible = s.hasDebris;
-    this.carMesh.visible = s.hasCars;
-    this.debrisTrails.visible = s.hasDebris && this.qualityScale >= 0.5;
+    // Flying debris disabled (r27c: open ocean — keep rain, spray/foam, lightning and waves only)
+    this.sheetMesh.visible = false;
+    this.barrelMesh.visible = false;
+    this.carMesh.visible = false;
+    this.debrisTrails.visible = false;
+    if (this.groundDebrisMesh) this.groundDebrisMesh.visible = false;
   }
 
   applyProfile() {
@@ -2460,19 +2482,11 @@ export class WeatherSystem {
       }
     }
 
-    // Aftermath rainbow + ground debris
+    // Aftermath rainbow (no ground debris on open ocean)
     if (this.aftermathGroup.visible) {
       this.aftermathGroup.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
       this.rainbowMat.opacity = 0.52 * s.aftermathBlend;
-      for (let i = 0; i < this.groundDebrisCount; i++) {
-        const gd = this.groundDebrisData[i];
-        this.debrisDummy.position.set(gd.ox, 0.08, gd.oz);
-        this.debrisDummy.rotation.set(0, gd.rotY, 0.05);
-        this.debrisDummy.scale.set(gd.sx, 1, 1);
-        this.debrisDummy.updateMatrix();
-        this.groundDebrisMesh.setMatrixAt(i, this.debrisDummy.matrix);
-      }
-      this.groundDebrisMesh.instanceMatrix.needsUpdate = true;
+      if (this.groundDebrisMesh) this.groundDebrisMesh.visible = false;
     }
 
     // Reflective puddles on ground when wet (culled when player is inside!)

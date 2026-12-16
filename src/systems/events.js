@@ -67,7 +67,7 @@ export class EventSystem {
     } else if (roll < 0.72 && (weather.current === 'blizzard' || weather.current === 'sandstorm')) {
       // Storm gust slamming against the armoured glass (vehicle is indestructible)
       this.sound.playWindowHit();
-      this.addLog('A fierce storm gust hurled debris against the armoured windscreen.', 'info');
+      this.addLog('A fierce storm gust lashed sea spray against the armoured windscreen.', 'info');
     } else if (roll < 0.88) {
       // Dog finds something inside the hull
       const finds = [

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BODY_SCALE_X } from '../tank/dims.js?v=20261213230418';
+import { BODY_SCALE_X } from '../tank/dims.js?v=20261216200440';
 
 const ZOMBIE_SPEED = 0.72; // ~1.6 mph — always slower than the tank's 2.5 mph cruise (owner request)
 const HULL_HALF_X = 1.95 * BODY_SCALE_X + 0.38;

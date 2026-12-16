@@ -1,10 +1,29 @@
-import { BODY_SCALE_X } from '../tank/dims.js?v=20261213230418';
+import { BODY_SCALE_X } from '../tank/dims.js?v=20261216200440';
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from '../tank/interior.js?v=20261213230418';
+import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, HALL_HALF_X } from '../tank/interior.js?v=20261216200440';
 const floorY_ = (f) => (f === 2 ? ROOF_Y : f === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y);
 
-export const INSIDE_PLAYER_RADIUS = 0.24;
-export const DEFAULT_SPAWN_LOCAL = [1.14 * BODY_SCALE_X, LOWER_FLOOR_Y, -2.2];
+export const INSIDE_PLAYER_RADIUS = 0.22; // >= 2.75x camera.near (0.08) -> zero wall clipping on lower deck!
+export const DEFAULT_SPAWN_LOCAL = [0.25, UPPER_FLOOR_Y, 0.85];
+
+const WANDER_SPOTS = [
+  // Floor 1: Main Deck (Saloon, Galley, Aft Deck)
+  { id: 'saloon_center',      floor: 1, x:  0.25, z:  0.55, lookYaw:  0.25,           action: 'look' },
+  { id: 'saloon_window_stbd', floor: 1, x:  1.05, z: -0.55, lookYaw: -Math.PI / 2,   action: 'window' },
+  { id: 'galley',             floor: 1, x: -0.65, z:  0.20, lookYaw:  Math.PI / 2,   action: 'look' },
+  { id: 'saloon_sofa',        floor: 1, x:  1.15, z:  0.66, lookYaw:  Math.PI / 2,   action: 'sit' },
+  { id: 'aft_deck_center',    floor: 1, x:  0.00, z:  2.55, lookYaw:  Math.PI,       action: 'look' },
+  { id: 'aft_deck_rail',      floor: 1, x:  0.65, z:  3.15, lookYaw:  Math.PI,       action: 'window' },
+  { id: 'aft_sofa',           floor: 1, x: -0.60, z:  2.85, lookYaw:  0.0,           action: 'sit' },
+  // Floor 2: Open-Air Bridge & Flybridge
+  { id: 'helm',               floor: 2, x:  0.00, z:  0.28, lookYaw:  0.0,           action: 'look' },
+  { id: 'bridge_bench',       floor: 2, x:  0.58, z:  0.45, lookYaw: -Math.PI / 2,   action: 'sit' },
+  { id: 'flybridge_aft',      floor: 2, x:  0.35, z:  2.15, lookYaw:  Math.PI,       action: 'window' },
+  { id: 'flybridge_port',     floor: 2, x: -0.60, z:  2.20, lookYaw:  Math.PI * 0.75, action: 'window' },
+  // Floor 0: Below-Deck Hallway & Bedroom
+  { id: 'hallway',            floor: 0, x:  0.00, z:  0.15, lookYaw:  Math.PI,       action: 'look' },
+  { id: 'bedroom',            floor: 0, x: -0.82, z:  0.12, lookYaw:  Math.PI / 2,   action: 'look' },
+];
 
 export class PlayerController {
   constructor(camera, domElement, tank, interior, scene, route, sound) {
@@ -19,16 +38,16 @@ export class PlayerController {
     // Modes: 'inside' | 'outside' | 'turret'
     this.rest = null; // { kind: 'seat' | 'bedSit' | 'bedLie', x, z, eyeY, yaw, pitch, standX, standZ }
     this.mode = 'inside';
-    this.floorLevel = 0; // 0 = lower deck (y=1.00), 1 = upper deck (y=3.15)
-    this.localPos = new THREE.Vector3(...DEFAULT_SPAWN_LOCAL); // free walkway behind cab sofa facing windshield
+    this.floorLevel = 1; // 0 = below-deck quarters (0.72), 1 = main deck saloon/cockpit (2.15), 2 = upper bridge/flybridge (4.45)
+    this.localPos = new THREE.Vector3(...DEFAULT_SPAWN_LOCAL);
     this.worldPos = new THREE.Vector3();
 
     this.yaw = 0; // 0 = looking forward (-Z)
     // Outside (third-person) view of the tank, usable even while the survivor stays inside (owner request)
     this.chaseView = false;
-    this.chaseYaw = 0.75;
-    this.chasePitch = 0.32;
-    this.chaseDist = 15;
+    this.chaseYaw = 0.72;
+    this.chasePitch = 0.28;
+    this.chaseDist = 14.5;
     this.pitch = -0.04;
     this.velY = 0;
     this.onGround = true;
@@ -84,8 +103,28 @@ export class PlayerController {
     this.camera.add(this.handGroup);
     this.tank.group.add(this.rig);
 
+    // r27d: Visible third-person survivor avatar + idle-wander AI when viewing boat from outside (chaseView)
+    this.avatar = this._buildAvatar();
+    this.avatarGroup = this.avatar.group;
+    this.avatarGroup.visible = false;
+    this.tank.group.add(this.avatarGroup);
+    this._wasChaseView = false;
+    this.wander = {
+      state: 'idle', // 'idle' | 'walk' | 'pause' | 'sit'
+      spot: null,
+      queue: [],
+      pauseTimer: 0.35,
+      walkPhase: 0,
+      stuckTimer: 0,
+      lastPos: new THREE.Vector3(),
+      totalDist: 0,
+      visitedIds: [],
+      onNewTarget: null,
+    };
+
     this.stepAccum = 0;
     this.bobPhase = 0;
+    this._stuckInColliderTimer = 0;
 
     // Reusable scratch objects (zero per-frame GC allocations)
     this._tmpVec1 = new THREE.Vector3();
@@ -168,6 +207,93 @@ export class PlayerController {
     root.userData = { rightArm, pistol, mug, tool };
     root.visible = false;
     return root;
+  }
+
+  _buildAvatar() {
+    const group = new THREE.Group();
+    const jacketMat = new THREE.MeshStandardMaterial({ color: 0xd96b27, roughness: 0.72, metalness: 0.04 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.78 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x243447, roughness: 0.85 });
+    const bootMat = new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.75 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.65 });
+    const beanieMat = new THREE.MeshStandardMaterial({ color: 0x1d4e5e, roughness: 0.88 });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111827 });
+
+    const bodyPivot = new THREE.Group();
+    group.add(bodyPivot);
+
+    // Legs (hip pivots at y = 0.78)
+    const makeLeg = (side) => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.105, 0.78, 0);
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.28, 6, 10), pantsMat);
+      thigh.position.y = -0.18;
+      thigh.castShadow = true;
+      hip.add(thigh);
+      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.26, 6, 10), pantsMat);
+      shin.position.y = -0.49;
+      shin.castShadow = true;
+      hip.add(shin);
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.10, 0.20), bootMat);
+      boot.position.set(0, -0.71, -0.03);
+      boot.castShadow = true;
+      hip.add(boot);
+      bodyPivot.add(hip);
+      return hip;
+    };
+    const hipL = makeLeg(-1);
+    const hipR = makeLeg(1);
+
+    // Torso (warm coastal mariner jacket)
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.34, 8, 12), jacketMat);
+    torso.scale.set(1.05, 1.0, 0.76);
+    torso.position.set(0, 1.04, 0);
+    torso.castShadow = true;
+    bodyPivot.add(torso);
+
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.135, 0.08, 12), trimMat);
+    collar.position.set(0, 1.30, 0);
+    bodyPivot.add(collar);
+
+    // Arms (shoulder pivots at y = 1.24)
+    const makeArm = (side) => {
+      const sh = new THREE.Group();
+      sh.position.set(side * 0.23, 1.24, 0);
+      const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.38, 6, 10), jacketMat);
+      sleeve.position.y = -0.22;
+      sleeve.castShadow = true;
+      sh.add(sleeve);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), skinMat);
+      hand.position.y = -0.46;
+      sh.add(hand);
+      bodyPivot.add(sh);
+      return sh;
+    };
+    const armL = makeArm(-1);
+    const armR = makeArm(1);
+
+    // Head + knit beanie + face facing -Z
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 1.44, 0);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.125, 12, 10), skinMat);
+    head.scale.set(0.95, 1.04, 0.98);
+    head.castShadow = true;
+    headGroup.add(head);
+    const beanie = new THREE.Mesh(new THREE.SphereGeometry(0.132, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), beanieMat);
+    beanie.position.y = 0.02;
+    headGroup.add(beanie);
+    const beanieCuff = new THREE.Mesh(new THREE.TorusGeometry(0.122, 0.022, 6, 14), beanieMat);
+    beanieCuff.rotation.x = Math.PI / 2;
+    beanieCuff.position.y = 0.03;
+    headGroup.add(beanieCuff);
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.015, 6, 6), eyeMat);
+      eye.position.set(side * 0.044, 0.01, -0.112);
+      headGroup.add(eye);
+    }
+    bodyPivot.add(headGroup);
+
+    return { group, bodyPivot, hipL, hipR, armL, armR, headGroup };
   }
 
   triggerInteractHand(itemType = 'tool') {
@@ -293,35 +419,71 @@ export class PlayerController {
 
   climbLadder(dir) {
     this.sound.playLadderClank();
-    if (dir === 'roof') {
-      // r12: up through the ceiling hatch onto the roof deck
-      this.floorLevel = 2;
-      this.localPos.set(-0.95 * BODY_SCALE_X, ROOF_Y, 0.55);
-      this.yaw = Math.PI * 0.85;
-      this.velY = 0;
-      this.onGround = true;
-      this.ensureUnstuck();
-      return;
-    }
-    if (dir === 'fromRoof') {
-      this.floorLevel = 1;
-      this.localPos.set(-0.35 * BODY_SCALE_X, UPPER_FLOOR_Y, 0.95);
-      this.velY = 0;
-      this.onGround = true;
-      this.ensureUnstuck();
-      return;
-    }
-    if (dir === 'up') {
-      this.floorLevel = 1;
-      this.localPos.set(-0.25, UPPER_FLOOR_Y, 1.42);
-      this.velY = 0;
-      this.onGround = true;
-    } else {
+    if (dir === 'toHull') {
       this.floorLevel = 0;
-      this.localPos.set(-0.45, LOWER_FLOOR_Y, 1.42);
-      this.velY = 0;
-      this.onGround = true;
+      this.localPos.set(0.82, LOWER_FLOOR_Y, -1.38);
+      this.yaw = -Math.PI / 2;
+    } else if (dir === 'fromHull') {
+      this.floorLevel = 1;
+      this.localPos.set(-0.44, UPPER_FLOOR_Y, -1.38);
+      this.yaw = Math.PI / 2;
+    } else if (dir === 'up' || dir === 'roof') {
+      if (this.interior.doors.door_bridge_hatch && !this.interior.doors.door_bridge_hatch.open) {
+        return false; // Weatherproof bridge hatch is closed!
+      }
+      this.floorLevel = 2;
+      this.localPos.set(-1.36, ROOF_Y, 1.94);
+      this.yaw = 0;
+    } else {
+      if (this.interior.doors.door_bridge_hatch && !this.interior.doors.door_bridge_hatch.open) {
+        return false;
+      }
+      this.floorLevel = 1;
+      this.localPos.set(-1.36, UPPER_FLOOR_Y, 0.54);
+      this.yaw = 0;
     }
+    this.velY = 0;
+    this.onGround = true;
+    this.ensureUnstuck();
+    return true;
+  }
+
+  // r27 (owner #12): Enter ocean swimming mode from the stern swim gate (ONLY when boat is STOPPED!)
+  enterSwimming() {
+    if (!this.tank.isStopped()) return false;
+    this.rest = null;
+    this.mode = 'swimming';
+    const spawnLocal = new THREE.Vector3(0.75, 1.0, 5.55);
+    this.tank.group.updateMatrixWorld(true);
+    this.worldPos.copy(spawnLocal);
+    this.tank.group.localToWorld(this.worldPos);
+    const wy = this.tank.ocean ? this.tank.ocean.sample(this.worldPos.x, this.worldPos.z).y : 0.42;
+    this.worldPos.y = wy;
+    this.scene.add(this.rig);
+    this.yaw = this.tank.headingRad + Math.PI; // facing out to sea
+    this.pitch = -0.05;
+    this.velY = 0;
+    this.onGround = false;
+    this.pistolMesh.visible = false;
+    this.handGroup.visible = false;
+    this.heldItem = 'none';
+    this.sound.playDoor();
+    return true;
+  }
+
+  exitSwimming() {
+    if (this.mode !== 'swimming') return false;
+    this.mode = 'inside';
+    this.floorLevel = 1;
+    this.localPos.set(0.75, UPPER_FLOOR_Y, 3.35);
+    this.tank.group.add(this.rig);
+    this.yaw = 0;
+    this.pitch = 0;
+    this.velY = 0;
+    this.onGround = true;
+    this.sound.playLadderClank();
+    this.ensureUnstuck();
+    return true;
   }
 
   enterTurret() {
@@ -334,8 +496,8 @@ export class PlayerController {
 
   leaveTurret() {
     this.mode = 'inside';
-    this.floorLevel = 1;
-    this.localPos.set(-0.47 * BODY_SCALE_X, UPPER_FLOOR_Y, -0.82);
+    this.floorLevel = 2;
+    this.localPos.set(-1.15, ROOF_Y, -0.35);
     this.ensureUnstuck();
     this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
@@ -411,11 +573,11 @@ export class PlayerController {
   }
 
   isOnRoof() {
-    return this.mode === 'inside' && this.floorLevel === 2;
+    return this.mode === 'inside' && this.floorLevel === 2 && this.localPos.z > 1.85;
   }
 
   getWorldPosition(target = new THREE.Vector3()) {
-    if (this.mode === 'outside') {
+    if (this.mode === 'outside' || this.mode === 'swimming') {
       return target.copy(this.worldPos);
     }
     if (this.mode === 'turret') {
@@ -437,23 +599,44 @@ export class PlayerController {
   }
 
   getRoomName() {
-    if (this.mode === 'turret') return 'Roof Turret';
-    if (this.mode === 'outside') return 'Outside';
-    if (this.floorLevel === 2) return 'Roof Deck';
+    if (this.mode === 'swimming') return 'Swimming (Open Sea)';
     const z = this.localPos.z;
     const lx = this.localPos.x / BODY_SCALE_X;
-    if (this.floorLevel === 1) {
-      if (z < -1.8) return lx < 0 ? 'Greenhouse Pod' : 'Radio & Map Room';
-      if (z < 0.2) return lx < 0.15 ? 'Kitchen Corner' : 'Gun Control';
-      if (z < 2.8) return lx < 0 ? 'Workbench' : 'Provisions & Medical';
-      return 'Air-to-Water & Battery';
+    if (this.floorLevel === 2) {
+      return z > 1.22 ? 'Flybridge Sun Deck' : 'Bridge';
     }
-    if (z > 4.32) return 'Rear Bump Space';
-    if (z < -1.95) return 'Driving Room';
-    if (z < 0.95) return 'Bedroom';
-    if (lx > 0.25 && z >= 3.02) return 'Wet Room';
-    if (lx > 0.25 && z >= 1.90) return 'Cozy Nook';
-    return 'Lower Corridor';
+    if (this.floorLevel === 1) {
+      if (z > 1.90) return 'Aft Cockpit';
+      if (lx < -0.75) return 'Galley';
+      return 'Saloon';
+    }
+    if (lx < -HALL_HALF_X) return z > 0.60 ? 'Wet Room (Below Deck)' : 'Master Bedroom (Below Deck)';
+    if (lx > HALL_HALF_X) return z < -0.60 ? 'Below-Deck Hallway' : 'Storage & Provisions (Below Deck)';
+    return 'Below-Deck Hallway';
+  }
+
+  _getStairState(x, z, curFloor) {
+    for (const s of STAIRCASES) {
+      if (curFloor !== s.fromFloor && curFloor !== s.toFloor) continue;
+      if (s.id === 'mainToBridge' && this.interior.doors.door_bridge_hatch && !this.interior.doors.door_bridge_hatch.open) {
+        continue; // Closed weatherproof hatch blocks bridge stairs
+      }
+      if (s.axis === 'x') {
+        if (z < s.minZ || z > s.maxZ) continue;
+        const xMin = Math.min(s.xBottom, s.xTop);
+        const xMax = Math.max(s.xBottom, s.xTop);
+        if (x < xMin || x > xMax) continue;
+        const t = THREE.MathUtils.clamp((x - s.xBottom) / (s.xTop - s.xBottom), 0, 1);
+        return { stair: s, t, y: THREE.MathUtils.lerp(s.yBottom, s.yTop, t) };
+      }
+      if (x < s.minX || x > s.maxX) continue;
+      const zMin = Math.min(s.zBottom, s.zTop);
+      const zMax = Math.max(s.zBottom, s.zTop);
+      if (z < zMin || z > zMax) continue;
+      const t = THREE.MathUtils.clamp((z - s.zBottom) / (s.zTop - s.zBottom), 0, 1);
+      return { stair: s, t, y: THREE.MathUtils.lerp(s.yBottom, s.yTop, t) };
+    }
+    return null;
   }
 
   update(dt, theme, isPaused, weather = null) {
@@ -482,7 +665,36 @@ export class PlayerController {
     }
 
     if (isPaused) return;
-    if (this.chaseView) return; // outside view: survivor stays put while you look around the tank
+
+    // r27d: Handle transition into & out of outside/chaseView
+    if (this.chaseView) {
+      if (!this._wasChaseView) {
+        this._wasChaseView = true;
+        if (this.mode === 'inside' && this.rest) {
+          this.standUp();
+        }
+        this.wander.queue = [];
+        this.wander.state = 'idle';
+        this.wander.pauseTimer = 0.25;
+        this.wander.stuckTimer = 0;
+        this.wander.lastPos.copy(this.localPos);
+      }
+      if (this.mode === 'inside') {
+        this._updateOutsideWander(dt);
+      } else {
+        this.avatarGroup.visible = false;
+      }
+      return;
+    } else if (this._wasChaseView) {
+      // Returning to first-person control: instant control right from wherever the character is!
+      this._wasChaseView = false;
+      this.avatarGroup.visible = false;
+      this.wander.queue = [];
+      this.wander.state = 'idle';
+      if (this.mode === 'inside') {
+        this.ensureUnstuck();
+      }
+    }
 
     if (this.mode === 'turret') {
       this.tank.turretYawGroup.rotation.y = this.turretYaw;
@@ -570,23 +782,56 @@ export class PlayerController {
     }
 
     if (this.mode === 'inside') {
-      const floorY = floorY_(this.floorLevel);
-      // Gravity & small jump with landing dip
-      this.velY -= 11.5 * dt;
-      this.localPos.y += this.velY * dt;
-      if (this.localPos.y <= floorY) {
-        if (!prevGround && this.velY < -1.2) {
-          this.landDip = Math.min(0.14, Math.abs(this.velY) * 0.032);
-        }
-        this.localPos.y = floorY;
-        this.velY = 0;
-        this.onGround = true;
-      }
-
-      // Move with AABB collision slide
+      // Move horizontally first with AABB collision slide, then compute walkable stair elevation
       const radius = INSIDE_PLAYER_RADIUS;
       this._moveInsideWithCollisions(dx, 0, radius);
       this._moveInsideWithCollisions(0, dz, radius);
+
+      // r26 (owner #17): unstuck safety — if player remains inside a collider for > 1 s, push to nearest free floor point
+      const stuckOverlap = this._getInsideOverlap(this.localPos.x, this.localPos.z, this.localPos.y, radius);
+      if (stuckOverlap > 0.0001) {
+        this._stuckInColliderTimer += dt;
+        if (this._stuckInColliderTimer >= 1.0) {
+          this.ensureUnstuck();
+          this._stuckInColliderTimer = 0;
+        }
+      } else {
+        this._stuckInColliderTimer = 0;
+      }
+
+      const stair = this._getStairState(this.localPos.x, this.localPos.z, this.floorLevel);
+      if (stair) {
+        this.floorLevel = stair.t >= 0.5 ? stair.stair.toFloor : stair.stair.fromFloor;
+      }
+      const floorY = stair ? stair.y : floorY_(this.floorLevel);
+      const deckEye = this.floorLevel === 0 && !stair ? Math.min(eyeHeight, 1.38) : eyeHeight;
+      const maxHeadY = stair
+        ? (stair.stair.toFloor === 2 ? Infinity : ROOF_Y - 0.24)
+        : (this.floorLevel === 0 ? UPPER_FLOOR_Y - 0.24 : this.floorLevel === 1 ? ROOF_Y - 0.24 : Infinity);
+
+      if (stair && (this.onGround || this.localPos.y <= floorY + 0.35)) {
+        // Smooth stair walk up & down without floating or ceiling clipping
+        this.localPos.y = floorY;
+        this.velY = 0;
+        this.onGround = true;
+      } else {
+        // Gravity & small jump with ceiling collision
+        this.velY -= 11.5 * dt;
+        this.localPos.y += this.velY * dt;
+        const maxLocalY = maxHeadY - deckEye;
+        if (this.localPos.y > maxLocalY) {
+          this.localPos.y = maxLocalY;
+          if (this.velY > 0) this.velY = 0;
+        }
+        if (this.localPos.y <= floorY) {
+          if (!prevGround && this.velY < -1.2) {
+            this.landDip = Math.min(0.14, Math.abs(this.velY) * 0.032);
+          }
+          this.localPos.y = floorY;
+          this.velY = 0;
+          this.onGround = true;
+        }
+      }
 
       // Engine vibration, head bob (figure-8), slight look lag/sway & landing dip
       const sb = this.tank._airSuspBlend ?? (this.tank.airSuspension ? 1 : 0);
@@ -606,9 +851,47 @@ export class PlayerController {
       const shakeX = effShake > 0.002 ? (Math.random() - 0.5) * effShake : 0;
       const shakeY = effShake > 0.002 ? (Math.random() - 0.5) * effShake : 0;
       const shakeRoll = effShake > 0.002 ? (Math.random() - 0.5) * effShake * 0.45 : 0;
-      this.rig.position.set(this.localPos.x + vibX + shakeX, this.localPos.y + eyeHeight + vibY + shakeY, this.localPos.z);
+      const eyeYClamped = Math.min(this.localPos.y + deckEye + vibY + shakeY, maxHeadY);
+      // r27 (owner #5): Clamp camera X/Z strictly inside hull walls (>= 0.18m clearance) so camera NEVER clips through walls!
+      const camX = THREE.MathUtils.clamp(this.localPos.x + vibX + shakeX, -2.02, 2.02);
+      const camZ = THREE.MathUtils.clamp(this.localPos.z, -1.44, this.floorLevel === 0 ? 1.66 : 3.68);
+      this.rig.position.set(camX, eyeYClamped, camZ);
       this.rig.rotation.order = 'YXZ';
       this.rig.rotation.set(this.pitch - this.landDip * 0.25, this.yaw, swayRoll + shakeRoll);
+      this.camera.position.set(0, 0, 0);
+      this.camera.rotation.set(0, 0, 0);
+    } else if (this.mode === 'swimming') {
+      // r27 (owner #12): Swimming in the ocean around the stopped boat!
+      const swimSpd = (sprinting ? 3.4 : 2.15) * dt;
+      const sdx = (-sinY * moveForward + cosY * moveRight) * swimSpd;
+      const sdz = (-cosY * moveForward - sinY * moveRight) * swimSpd;
+      const nextX = this.worldPos.x + sdx;
+      const nextZ = this.worldPos.z + sdz;
+
+      // Prevent swimming inside the boat's hull footprint
+      const testLocal = this._tmpVec1.set(nextX, 1.5, nextZ);
+      this.tank.group.worldToLocal(testLocal);
+      const hitsHull = Math.abs(testLocal.x) < 2.55 && testLocal.z > -5.25 && testLocal.z < 4.55;
+      if (!hitsHull) {
+        this.worldPos.x = nextX;
+        this.worldPos.z = nextZ;
+      }
+
+      // Keep swimmer within 42m of boat
+      const dBoat = Math.hypot(this.worldPos.x - this.tank.group.position.x, this.worldPos.z - this.tank.group.position.z);
+      if (dBoat > 42) {
+        const pull = 42 / dBoat;
+        this.worldPos.x = this.tank.group.position.x + (this.worldPos.x - this.tank.group.position.x) * pull;
+        this.worldPos.z = this.tank.group.position.z + (this.worldPos.z - this.tank.group.position.z) * pull;
+      }
+
+      const t = performance.now() * 0.001;
+      const waveY = this.tank.ocean ? this.tank.ocean.sample(this.worldPos.x, this.worldPos.z).y : 0.42;
+      const strokeBob = Math.sin(t * (movingNow ? 4.8 : 2.1)) * (movingNow ? 0.09 : 0.045);
+      this.worldPos.y = waveY;
+      this.rig.position.set(this.worldPos.x, waveY + 0.34 + strokeBob, this.worldPos.z);
+      this.rig.rotation.order = 'YXZ';
+      this.rig.rotation.set(this.pitch, this.yaw, -moveRight * 0.04 + Math.sin(t * 2.4) * 0.015);
       this.camera.position.set(0, 0, 0);
       this.camera.rotation.set(0, 0, 0);
     } else if (this.mode === 'outside') {
@@ -686,56 +969,348 @@ export class PlayerController {
   }
 
   _getInsideOverlap(x, z, py, radius) {
-    const pTop = py + 1.65;
-    if (this.floorLevel === 2) {
-      // Roof deck: inside the railings (x +-1.76, z -1.42..4.28 before body scale)
-      let ov = 0;
-      const rx = 1.7 * BODY_SCALE_X - radius * 0.6;
-      if (x < -rx) ov += -rx - x;
-      if (x > rx) ov += x - rx;
-      if (z < -1.38 + radius) ov += -1.38 + radius - z;
-      if (z > 4.24 - radius) ov += z - (4.24 - radius);
-      for (const c of this.interior.colliders) {
-        if (!c.active || c.maxY < ROOF_Y + 0.1) continue;
-        if (pTop <= c.minY || py >= c.maxY - 0.1) continue;
-        const ox = Math.min(x + radius - c.minX, c.maxX - (x - radius));
-        const oz = Math.min(z + radius - c.minZ, c.maxZ - (z - radius));
-        if (ox > 0 && oz > 0) ov += Math.min(ox, oz);
-      }
-      return ov;
-    }
-    const inBump = z > 4.25 && this.floorLevel === 0;
-    const minX = (inBump ? -1.12 : -1.62) * BODY_SCALE_X + radius;
-    const maxX = (inBump ? 1.12 : 1.62) * BODY_SCALE_X - radius;
-    const minZ = -4.28 + radius;
-    const maxZ = this.floorLevel === 0 ? 5.55 - radius : 4.18 - radius;
+    return this._getInsideOverlapForFloor(x, z, py, this.floorLevel, radius);
+  }
 
+  _getInsideOverlapForFloor(x, z, py, floorLevel, radius) {
+    const stair = this._getStairState(x, z, floorLevel);
+    const effFloor = stair ? (stair.t >= 0.5 ? stair.stair.toFloor : stair.stair.fromFloor) : floorLevel;
+    const effPy = stair ? stair.y : py;
+    const pTop = effPy + 1.55;
     let overlap = 0;
-    if (x < minX) overlap += minX - x;
-    if (x > maxX) overlap += x - maxX;
-    if (z < minZ) overlap += minZ - z;
-    if (z > maxZ) overlap += z - maxZ;
-
-    // Prevent falling into ladder opening from upper floor except via ladder interact
-    if (this.floorLevel === 1) {
-      const holeMaxX = -0.72 * BODY_SCALE_X;
-      if (x < holeMaxX && z > 0.9 && z < 1.92) {
-        const penX = holeMaxX - x;
-        const penZ = Math.min(z - 0.9, 1.92 - z);
-        overlap += Math.min(penX, penZ);
-      }
+    if (effFloor === 2) {
+      const minX = -1.58 + radius, maxX = 1.58 - radius;
+      const minZ = -1.44 + radius, maxZ = 2.94 - radius;
+      if (x < minX) overlap += minX - x;
+      if (x > maxX) overlap += x - maxX;
+      if (z < minZ) overlap += minZ - z;
+      if (z > maxZ) overlap += z - maxZ;
+    } else if (effFloor === 1) {
+      const inCockpit = z > 1.90;
+      const minX = (inCockpit ? -2.08 : -2.18) + radius;
+      const maxX = (inCockpit ? 2.08 : 2.18) - radius;
+      const minZ = -1.62 + radius, maxZ = 3.78 - radius;
+      if (x < minX) overlap += minX - x;
+      if (x > maxX) overlap += x - maxX;
+      if (z < minZ) overlap += minZ - z;
+      if (z > maxZ) overlap += z - maxZ;
+    } else {
+      const minX = -2.18 + radius, maxX = 2.18 - radius;
+      const minZ = -1.60 + radius, maxZ = 1.80 - radius;
+      if (x < minX) overlap += minX - x;
+      if (x > maxX) overlap += x - maxX;
+      if (z < minZ) overlap += minZ - z;
+      if (z > maxZ) overlap += z - maxZ;
     }
 
     for (const c of this.interior.colliders) {
       if (!c.active) continue;
-      if (pTop <= c.minY || py >= c.maxY - 0.1) continue;
+      if (pTop <= c.minY || effPy >= c.maxY - 0.1) continue;
       const ox = Math.min(x + radius - c.minX, c.maxX - (x - radius));
       const oz = Math.min(z + radius - c.minZ, c.maxZ - (z - radius));
-      if (ox > 0 && oz > 0) {
-        overlap += Math.min(ox, oz);
-      }
+      if (ox > 0 && oz > 0) overlap += Math.min(ox, oz);
     }
     return overlap;
+  }
+
+  _planFloorPath(fromX, fromZ, toX, toZ, floor) {
+    const step = 0.15;
+    const minX = -2.10, maxX = 2.10;
+    const minZ = -1.55, maxZ = 3.65;
+    const nx = Math.round((maxX - minX) / step) + 1;
+    const nz = Math.round((maxZ - minZ) / step) + 1;
+    const toIdx = (x, z) => [
+      THREE.MathUtils.clamp(Math.round((x - minX) / step), 0, nx - 1),
+      THREE.MathUtils.clamp(Math.round((z - minZ) / step), 0, nz - 1),
+    ];
+    const fy = floorY_(floor);
+    const isFree = (i, j) => {
+      const cx = minX + i * step;
+      const cz = minZ + j * step;
+      if (this._getStairState(cx, cz, floor) !== null) return false;
+      return this._getInsideOverlapForFloor(cx, cz, fy, floor, INSIDE_PLAYER_RADIUS) <= 0.0001;
+    };
+
+    const nearestFree = (x, z) => {
+      const [si, sj] = toIdx(x, z);
+      if (isFree(si, sj)) return [si, sj];
+      let best = null, bestD = 1e9;
+      for (let r = 1; r <= 5; r++) {
+        for (let di = -r; di <= r; di++) {
+          for (let dj = -r; dj <= r; dj++) {
+            const ci = si + di, cj = sj + dj;
+            if (ci < 0 || cj < 0 || ci >= nx || cj >= nz) continue;
+            if (isFree(ci, cj)) {
+              const d = di * di + dj * dj;
+              if (d < bestD) { bestD = d; best = [ci, cj]; }
+            }
+          }
+        }
+        if (best) return best;
+      }
+      return null;
+    };
+
+    const start = nearestFree(fromX, fromZ);
+    const goal = nearestFree(toX, toZ);
+    if (!start || !goal) return null;
+
+    const key = (i, j) => i * nz + j;
+    const total = nx * nz;
+    const visited = new Uint8Array(total);
+    const parent = new Int32Array(total).fill(-1);
+    const q = new Int32Array(total);
+    let head = 0, tail = 0;
+    const startK = key(start[0], start[1]);
+    const goalK = key(goal[0], goal[1]);
+    visited[startK] = 1;
+    q[tail++] = startK;
+
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    let found = false;
+    while (head < tail) {
+      const cur = q[head++];
+      if (cur === goalK) { found = true; break; }
+      const ci = Math.floor(cur / nz);
+      const cj = cur % nz;
+      for (const [di, dj] of dirs) {
+        const ni = ci + di, nj = cj + dj;
+        if (ni < 0 || nj < 0 || ni >= nx || nj >= nz) continue;
+        const nk = key(ni, nj);
+        if (visited[nk]) continue;
+        if (!isFree(ni, nj)) continue;
+        visited[nk] = 1;
+        parent[nk] = cur;
+        q[tail++] = nk;
+      }
+    }
+    if (!found) return null;
+
+    const raw = [];
+    for (let k = goalK; k !== -1; k = parent[k]) {
+      const ci = Math.floor(k / nz);
+      const cj = k % nz;
+      raw.push({ x: minX + ci * step, z: minZ + cj * step, floor });
+    }
+    raw.reverse();
+    if (raw.length > 0) {
+      raw[raw.length - 1].x = toX;
+      raw[raw.length - 1].z = toZ;
+    }
+    // Simplify collinear intermediate points
+    const pts = [];
+    for (let i = 0; i < raw.length; i++) {
+      if (i === 0 || i === raw.length - 1) {
+        pts.push(raw[i]);
+      } else {
+        const a = raw[i - 1], b = raw[i], c = raw[i + 1];
+        const dx1 = Math.sign(b.x - a.x), dz1 = Math.sign(b.z - a.z);
+        const dx2 = Math.sign(c.x - b.x), dz2 = Math.sign(c.z - b.z);
+        if (dx1 !== dx2 || dz1 !== dz2) pts.push(b);
+      }
+    }
+    return pts;
+  }
+
+  _buildMultiFloorPath(targetSpot) {
+    const hatchOpen = !this.interior.doors.door_bridge_hatch || this.interior.doors.door_bridge_hatch.open;
+    if (targetSpot.floor === 2 && !hatchOpen) return null;
+
+    // Gently open interior passage doors if needed (never open swim gate!)
+    if (targetSpot.floor === 1 && targetSpot.z > 1.90 && this.interior.doors.door_cockpit && !this.interior.doors.door_cockpit.open) {
+      this.interior.toggleDoor('door_cockpit');
+    }
+    if (targetSpot.id === 'bedroom' && this.interior.doors.door_bedroom && !this.interior.doors.door_bedroom.open) {
+      this.interior.toggleDoor('door_bedroom');
+    }
+
+    const segments = [];
+    let curF = this.floorLevel;
+    let curX = this.localPos.x;
+    let curZ = this.localPos.z;
+
+    const appendFloorWalk = (tx, tz, f) => {
+      const seg = this._planFloorPath(curX, curZ, tx, tz, f);
+      if (!seg) return false;
+      for (const p of seg) segments.push(p);
+      curX = tx;
+      curZ = tz;
+      return true;
+    };
+
+    // Navigate floor-by-floor via the real staircases
+    while (curF !== targetSpot.floor) {
+      if (curF === 0 && targetSpot.floor > 0) {
+        if (!appendFloorWalk(0.72, -1.38, 0)) return null;
+        segments.push({ x: -0.38, z: -1.38, floor: 1, isStair: true });
+        curF = 1; curX = -0.38; curZ = -1.38;
+      } else if (curF === 1 && targetSpot.floor === 0) {
+        if (!appendFloorWalk(-0.38, -1.38, 1)) return null;
+        segments.push({ x: 0.72, z: -1.38, floor: 0, isStair: true });
+        curF = 0; curX = 0.72; curZ = -1.38;
+      } else if (curF === 1 && targetSpot.floor === 2) {
+        if (!hatchOpen) return null;
+        if (!appendFloorWalk(-1.36, 0.56, 1)) return null;
+        segments.push({ x: -1.36, z: 1.88, floor: 2, isStair: true });
+        curF = 2; curX = -1.36; curZ = 1.88;
+      } else if (curF === 2 && targetSpot.floor < 2) {
+        if (!hatchOpen) return null;
+        if (!appendFloorWalk(-1.36, 1.88, 2)) return null;
+        segments.push({ x: -1.36, z: 0.56, floor: 1, isStair: true });
+        curF = 1; curX = -1.36; curZ = 0.56;
+      } else {
+        return null;
+      }
+    }
+
+    if (!appendFloorWalk(targetSpot.x, targetSpot.z, targetSpot.floor)) return null;
+    return segments;
+  }
+
+  _pickWanderTarget() {
+    const hatchOpen = !this.interior.doors.door_bridge_hatch || this.interior.doors.door_bridge_hatch.open;
+    const recent = this.wander.visitedIds.slice(-3);
+    const candidates = WANDER_SPOTS.filter((s) => {
+      if (s.floor === 2 && !hatchOpen) return false;
+      if (recent.includes(s.id)) return false;
+      const d = Math.hypot(s.x - this.localPos.x, s.z - this.localPos.z) + Math.abs(s.floor - this.floorLevel) * 2.5;
+      return d > 1.2;
+    });
+    const pool = candidates.length ? candidates : WANDER_SPOTS.filter((s) => s.floor !== 2 || hatchOpen);
+    // Shuffle candidates and pick the first one with a valid collision-free path
+    const shuffled = [...pool].sort(() => Math.random() - 0.5);
+    for (const spot of shuffled) {
+      const path = this._buildMultiFloorPath(spot);
+      if (path && path.length > 0) {
+        this.wander.spot = spot;
+        this.wander.queue = path;
+        this.wander.state = 'walk';
+        this.wander.stuckTimer = 0;
+        this.wander.lastPos.copy(this.localPos);
+        this.wander.visitedIds.push(spot.id);
+        if (this.wander.visitedIds.length > 12) this.wander.visitedIds.shift();
+        if (this.wander.onNewTarget) this.wander.onNewTarget(spot);
+        return true;
+      }
+    }
+    this.wander.state = 'pause';
+    this.wander.pauseTimer = 1.5;
+    return false;
+  }
+
+  _updateOutsideWander(dt) {
+    this.avatarGroup.visible = true;
+    const w = this.wander;
+    const radius = INSIDE_PLAYER_RADIUS;
+
+    if (w.state === 'idle' || w.state === 'pause' || w.state === 'sit') {
+      w.pauseTimer -= dt;
+      if (w.spot && w.spot.lookYaw != null) {
+        let diff = w.spot.lookYaw - this.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.yaw += diff * Math.min(1, dt * 3.5);
+      }
+      if (w.pauseTimer <= 0) {
+        this._pickWanderTarget();
+      }
+    } else if (w.state === 'walk') {
+      if (!w.queue.length) {
+        const isSit = w.spot && w.spot.action === 'sit';
+        w.state = isSit ? 'sit' : 'pause';
+        w.pauseTimer = isSit ? 3.5 + Math.random() * 2.5 : 2.0 + Math.random() * 2.2;
+      } else {
+        const wp = w.queue[0];
+        const dx = wp.x - this.localPos.x;
+        const dz = wp.z - this.localPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.14) {
+          w.queue.shift();
+          w.stuckTimer = 0;
+        } else {
+          const speed = wp.isStair ? 1.15 : 1.32;
+          const step = Math.min(dist, speed * dt);
+          const mx = (dx / dist) * step;
+          const mz = (dz / dist) * step;
+          const prevX = this.localPos.x;
+          const prevZ = this.localPos.z;
+          this._moveInsideWithCollisions(mx, 0, radius);
+          this._moveInsideWithCollisions(0, mz, radius);
+          const moved = Math.hypot(this.localPos.x - prevX, this.localPos.z - prevZ);
+          w.totalDist += moved;
+
+          // Update stair elevation & floor level with the exact same player stair logic
+          const stair = this._getStairState(this.localPos.x, this.localPos.z, this.floorLevel);
+          if (stair) {
+            this.floorLevel = stair.t >= 0.5 ? stair.stair.toFloor : stair.stair.fromFloor;
+            this.localPos.y = stair.y;
+          } else {
+            this.localPos.y = floorY_(this.floorLevel);
+          }
+
+          // Smooth yaw facing travel direction
+          const targetYaw = Math.atan2(-dx, -dz);
+          let diff = targetYaw - this.yaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          this.yaw += diff * Math.min(1, dt * 7.5);
+          w.walkPhase += dt * 7.2;
+
+          // Anti-stuck recovery
+          if (moved < 0.002 * Math.max(dt * 60, 1)) {
+            w.stuckTimer += dt;
+            if (w.stuckTimer > 1.2) {
+              this.ensureUnstuck();
+              w.queue = [];
+              w.state = 'pause';
+              w.pauseTimer = 0.6;
+              w.stuckTimer = 0;
+            }
+          } else {
+            w.stuckTimer = 0;
+          }
+        }
+      }
+    }
+
+    // Keep floor height synced
+    const stairNow = this._getStairState(this.localPos.x, this.localPos.z, this.floorLevel);
+    if (stairNow) {
+      this.localPos.y = stairNow.y;
+    } else {
+      this.localPos.y = floorY_(this.floorLevel);
+    }
+
+    // Sync avatar transform & pose
+    const av = this.avatar;
+    const t = performance.now() * 0.001;
+    this.avatarGroup.position.set(this.localPos.x, this.localPos.y, this.localPos.z);
+    this.avatarGroup.rotation.set(0, this.yaw, 0);
+
+    if (w.state === 'walk') {
+      const s = Math.sin(w.walkPhase);
+      av.bodyPivot.position.y = Math.abs(Math.cos(w.walkPhase)) * 0.032;
+      av.hipL.rotation.x = s * 0.52;
+      av.hipR.rotation.x = -s * 0.52;
+      av.armL.rotation.x = -s * 0.42;
+      av.armR.rotation.x = s * 0.42;
+      av.headGroup.rotation.y = Math.sin(w.walkPhase * 0.35) * 0.08;
+    } else if (w.state === 'sit') {
+      av.bodyPivot.position.y = -0.26;
+      av.hipL.rotation.x = -Math.PI * 0.44;
+      av.hipR.rotation.x = -Math.PI * 0.44;
+      av.armL.rotation.x = -0.35;
+      av.armR.rotation.x = -0.35;
+      av.headGroup.rotation.y = Math.sin(t * 0.9) * 0.25;
+    } else {
+      av.bodyPivot.position.y = Math.sin(t * 1.8) * 0.008;
+      av.hipL.rotation.x = 0;
+      av.hipR.rotation.x = 0;
+      av.armL.rotation.x = Math.sin(t * 1.4) * 0.04;
+      av.armR.rotation.x = -Math.sin(t * 1.4) * 0.04;
+      // Gently look left & right out of windows / across the deck
+      av.headGroup.rotation.y = Math.sin(t * 0.85) * 0.36;
+    }
   }
 
   ensureUnstuck() {
@@ -803,18 +1378,19 @@ export class PlayerController {
     }
   }
 
-  // --- Rest poses (owner request: just sit in the driver's seat, or sit / lie in bed under a blanket) ---
+  // --- Rest poses across all 3 compact decks ---
   startRest(kind) {
     if (this.mode !== 'inside') return false;
-    const S = BODY_SCALE_X;
     const poses = {
-      seat:   { x: -0.34 * S, z: -2.67, eyeY: LOWER_FLOOR_Y + 1.12, yaw: 0, pitch: -0.05, standX: 1.14 * S, standZ: -1.75 },
-      bedSit: { x: -0.86 * S, z: -1.20, eyeY: LOWER_FLOOR_Y + 1.30, yaw: Math.PI, pitch: -0.18, standX: 0.28, standZ: -0.55 },
-      bedLie: { x: -0.86 * S, z: -1.28, eyeY: LOWER_FLOOR_Y + 0.74, yaw: Math.PI, pitch: 0.95, standX: 0.28, standZ: -0.55 },
-      lounge: { x: 1.22 * S, z: -3.30, eyeY: UPPER_FLOOR_Y + 1.10, yaw: -2.25, pitch: -0.05, standX: 0.30 * S, standZ: -2.75, floor: 1 },
-      lounge2: { x: 1.22 * S, z: -2.20, eyeY: UPPER_FLOOR_Y + 1.10, yaw: -0.90, pitch: -0.05, standX: 0.30 * S, standZ: -2.75, floor: 1 },
-      roofChair: { x: 0.05 * S, z: 3.56, eyeY: ROOF_Y + 0.95, yaw: Math.PI, pitch: -0.08, standX: -0.62 * S, standZ: 3.3, floor: 2 },
-      roofLounger: { x: 1.04 * S, z: 1.05, eyeY: ROOF_Y + 0.86, yaw: Math.PI, pitch: 0.12, standX: 0.35 * S, standZ: 1.45, floor: 2 },
+      seat:        { x: 0.0,   z: -0.32, eyeY: ROOF_Y + 1.18,        yaw: 0,           pitch: -0.05, standX: 0.0,   standZ: 0.35,  floor: 2 },
+      bridgeBench: { x: 1.14,  z: 0.42,  eyeY: ROOF_Y + 1.05,        yaw: Math.PI / 2, pitch: -0.04, standX: 0.45,  standZ: 0.42,  floor: 2 },
+      bedSit:      { x: -1.63, z: -1.05, eyeY: LOWER_FLOOR_Y + 1.18, yaw: Math.PI,     pitch: -0.18, standX: -0.80, standZ: 0.12,  floor: 0 },
+      bedLie:      { x: -1.63, z: -1.18, eyeY: LOWER_FLOOR_Y + 0.88, yaw: Math.PI,     pitch: -0.06, standX: -0.80, standZ: 0.12,  floor: 0 },
+      tvSofa:      { x: 1.80,  z: 0.66,  eyeY: UPPER_FLOOR_Y + 1.10, yaw: Math.PI * 0.88, pitch: -0.02, standX: 1.15, standZ: 0.66,  floor: 1 },
+      lounge:      { x: 1.80,  z: 0.66,  eyeY: UPPER_FLOOR_Y + 1.10, yaw: Math.PI * 0.88, pitch: -0.02, standX: 1.15, standZ: 0.66,  floor: 1 },
+      aftBench:    { x: -0.78, z: 3.35,  eyeY: UPPER_FLOOR_Y + 1.12, yaw: 0,              pitch: -0.04, standX: -0.15, standZ: 2.95, floor: 1 },
+      roofChair:   { x: -0.18, z: 2.50,  eyeY: ROOF_Y + 1.06,        yaw: Math.PI,        pitch: -0.06, standX: -0.18, standZ: 1.95, floor: 2 },
+      roofLounger: { x: 0.96,  z: 2.12,  eyeY: ROOF_Y + 0.92,        yaw: Math.PI,     pitch: 0.12,  standX: 0.25,  standZ: 2.05,  floor: 2 },
     };
     const p = poses[kind];
     if (!p) return false;
@@ -825,6 +1401,7 @@ export class PlayerController {
     this.floorLevel = p.floor || 0;
     this.localPos.set(p.x, floorY_(p.floor || 0), p.z);
     if (this.interior.setRestBlanket) this.interior.setRestBlanket(kind === 'bedSit' || kind === 'bedLie');
+    if (this.interior.setTvOn) this.interior.setTvOn(kind === 'tvSofa');
     return true;
   }
 
@@ -836,12 +1413,28 @@ export class PlayerController {
     this.localPos.set(r.standX, floorY_(r.floor || 0), r.standZ);
     this.pitch = 0;
     if (this.interior.setRestBlanket) this.interior.setRestBlanket(false);
+    if (this.interior.setTvOn) this.interior.setTvOn(false);
     this.ensureUnstuck();
   }
 
   getNearestInteractable(state, poiManager) {
     if (this.mode === 'turret') {
       return { type: 'leave_turret', prompt: 'E: Leave Turret  |  LMB: Fire  |  RMB: Zoom  |  R: Reload' };
+    }
+
+    if (this.mode === 'swimming') {
+      const ladderPts = [
+        new THREE.Vector3(0.76, 1.1, 4.72),
+        new THREE.Vector3(1.54, 1.1, 4.65),
+        new THREE.Vector3(-1.54, 1.1, 4.65),
+      ];
+      for (const lp of ladderPts) {
+        this.tank.group.localToWorld(lp);
+        if (Math.hypot(lp.x - this.worldPos.x, lp.z - this.worldPos.z) < 3.6) {
+          return { type: 'climb_swim_ladder', prompt: 'E: Climb Boarding Ladder back onto Boat' };
+        }
+      }
+      return null;
     }
 
     if (this.mode === 'outside') {
@@ -881,13 +1474,17 @@ export class PlayerController {
         }
       }
       const prompts = {
-        seat: 'Sitting on the driver\'s sofa  |  E or W A S D: Stand up',
-        lounge: 'Relaxing at the window seat  |  E or W A S D: Stand up',
-        lounge2: 'Relaxing at the window seat  |  E or W A S D: Stand up',
-        roofChair: 'Relaxing in the deck chair on the roof  |  E or W A S D: Stand up',
-        roofLounger: 'Relaxing on the sun lounger  |  E or W A S D: Stand up',
-        bedSit: 'Sitting up in bed under the blanket  |  E: Lie down  |  Z: Sleep 4h  |  W A S D: Get up',
-        bedLie: 'Lying in bed under the blanket  |  E: Sit up  |  Z: Sleep 4h  |  W A S D: Get up',
+        seat: 'Sitting in the open-air Captain\'s chair  |  E or W A S D: Stand up',
+        bridgeBench: 'Relaxing on the open-air bridge lounging bench  |  E or W A S D: Stand up',
+        tvSofa: 'Relaxing on the saloon sofa & watching TV  |  E or W A S D: Stand up',
+        lounge: 'Relaxing on the saloon sofa  |  E or W A S D: Stand up',
+        aftBench: 'Relaxing on the aft cockpit sofa  |  E or W A S D: Stand up',
+        roofChair: 'Relaxing in the flybridge deck chair  |  E or W A S D: Stand up',
+        roofLounger: 'Relaxing on the flybridge sun lounger  |  E or W A S D: Stand up',
+        bedSit: 'Sitting up in Master Bedroom  |  E: Lie down  |  Z: Sleep 4h  |  W A S D: Get up',
+        bedLie: 'Lying in Master Bedroom  |  E: Sit up  |  Z: Sleep 4h  |  W A S D: Get up',
+        bedSit2: 'Sitting up in Second Bedroom  |  E: Lie down  |  Z: Sleep 4h  |  W A S D: Get up',
+        bedLie2: 'Lying in Second Bedroom  |  E: Sit up  |  Z: Sleep 4h  |  W A S D: Get up',
       };
       return { type: 'rest', prompt: prompts[this.rest.kind] };
     }
@@ -901,8 +1498,8 @@ export class PlayerController {
     const toItem = this._tmpVec3;
 
     for (const item of this.interior.interactables) {
-      // Match storey
-      const itemFloor = item.pos.y > ROOF_Y - 0.2 ? 2 : item.pos.y > 3.05 ? 1 : 0;
+      // Match deck level (0 = Below-Deck Quarters, 1 = Main Deck Saloon/Cockpit, 2 = Upper Bridge/Flybridge)
+      const itemFloor = item.pos.y >= ROOF_Y - 0.3 ? 2 : item.pos.y >= UPPER_FLOOR_Y - 0.3 ? 1 : 0;
       if (itemFloor !== this.floorLevel) continue;
 
       const dist = eyeLocal.distanceTo(item.pos);

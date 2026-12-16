@@ -2,17 +2,20 @@ export function createInitialGameState(config) {
   const diff = config.difficulty || 'normal';
   const mult = diff === 'calm' ? 1.35 : diff === 'harsh' ? 0.72 : 1.0;
 
+  const validBoat = config.boatType === 'trawler' ? 'trawler' : 'catamaran';
   return {
     config: {
-      survivorName: config.survivorName || 'Survivor',
+      boatType: validBoat,
+      survivorName: config.survivorName || 'Captain',
       dogName: config.dogName || 'Rusty',
-      zombies: config.zombies || 'common',
-      terrain: config.terrain || 'polar',
-      startCity: config.startCity || 'London',
-      weather: config.weather || 'blizzard',
+      zombies: 'off',
+      terrain: config.terrain || 'world',
+      startCity: config.startCity || 'Southampton',
+      weather: config.weather || 'dynamic',
+      seaState: config.seaState || 'auto',
       extremeEvents: config.extremeEvents || 'occasional',
       hurricaneCategory: config.hurricaneCategory || 'random',
-      temperature: config.temperature || 'extreme',
+      temperature: config.temperature || 'mild',
       dayLengthMin: Number(config.dayLengthMin) || 20,
       difficulty: diff,
     },

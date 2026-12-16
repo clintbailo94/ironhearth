@@ -1,26 +1,28 @@
 import * as THREE from 'three';
-import { createTextureLibrary } from './textures.js?v=20261213230418';
-import { GraphicsPipeline } from './graphics/pipeline.js?v=20261213230418';
-import { SoundEngine } from './audio/sound.js?v=20261213230418';
-import { Route } from './world/route.js?v=20261213230418';
-import { WorldSystem } from './world/world.js?v=20261213230418';
-import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js?v=20261213230418';
-import { POIManager } from './world/poi.js?v=20261213230418';
-import { HouseTank } from './tank/tank.js?v=20261213230418';
-import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js?v=20261213230418';
-import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js?v=20261213230418';
-import { BODY_SCALE_X } from './tank/dims.js?v=20261213230418';
-import { DogCompanion } from './dog/dog.js?v=20261213230418';
-import { createInitialGameState, SurvivalSystem } from './systems/needs.js?v=20261213230418';
-import { EventSystem } from './systems/events.js?v=20261213230418';
-import { ZombieSystem } from './zombies/zombies.js?v=20261213230418';
-import { GameHUD } from './ui/hud.js?v=20261213230418';
-import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js?v=20261213230418';
-import { CloudSave } from './save/cloud.js?v=20261213230418';
-import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js?v=20261213230418';
-import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js?v=20261213230418';
-import { Ocean } from './world/ocean.js?v=20261213230418';
-import { WorldPanel } from './ui/worldpanel.js?v=20261213230418';
+import { createTextureLibrary } from './textures.js?v=20261216200440';
+import { GraphicsPipeline } from './graphics/pipeline.js?v=20261216200440';
+import { SoundEngine } from './audio/sound.js?v=20261216200440';
+import { MusicPlayer } from './audio/music.js?v=20261216200440';
+import { Route } from './world/route.js?v=20261216200440';
+import { WorldSystem } from './world/world.js?v=20261216200440';
+import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js?v=20261216200440';
+import { POIManager } from './world/poi.js?v=20261216200440';
+import { HouseTank } from './tank/tank.js?v=20261216200440';
+import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js?v=20261216200440';
+import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js?v=20261216200440';
+import { BODY_SCALE_X } from './tank/dims.js?v=20261216200440';
+import { DogCompanion } from './dog/dog.js?v=20261216200440';
+import { createInitialGameState, SurvivalSystem } from './systems/needs.js?v=20261216200440';
+import { EventSystem } from './systems/events.js?v=20261216200440';
+import { ZombieSystem } from './zombies/zombies.js?v=20261216200440';
+import { GameHUD } from './ui/hud.js?v=20261216200440';
+import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js?v=20261216200440';
+import { CloudSave } from './save/cloud.js?v=20261216200440';
+import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js?v=20261216200440';
+import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js?v=20261216200440';
+import { Ocean, SEA_STATES } from './world/ocean.js?v=20261216200440';
+import { SeaLifeSystem } from './world/sealife.js?v=20261216200440';
+import { WorldPanel } from './ui/worldpanel.js?v=20261216200440';
 
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -42,7 +44,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 280); // r13: shorter draw distance (sky dome r=250 must stay inside)
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 280); // r27 (owner #5): 0.08 near plane (< 0.22 player radius) eliminates lower-deck wall clipping!
 const pipeline = new GraphicsPipeline(renderer, scene, camera);
 
 const _ua = navigator.userAgent || '';
@@ -52,6 +54,7 @@ const isSmallScreen = window.innerWidth <= 820 || /Mobi|Android|iPhone/i.test(_u
 const initialQuality = isSmallScreen ? 'low' : 'medium';
 const textures = createTextureLibrary(initialQuality);
 const sound = new SoundEngine();
+const music = new MusicPlayer();
 const route = new Route(42);
 
 // Core game instances
@@ -120,45 +123,64 @@ const _ocLampA = new THREE.Vector3();
 const _ocLampB = new THREE.Vector3();
 const _ocFwd = new THREE.Vector3();
 const _ocSun = new THREE.Vector3();
-const OCEAN_STORM = { hurricane: 1.3, tornado: 1.2, tornado_outbreak: 1.2, derecho: 1.2, thunderstorm: 1.05, monsoon_flood: 1.05, blizzard: 1.0, ice_storm: 0.95, rain: 0.85, acid_rain: 0.85, snow: 0.8, fog: 0.7 };
-function updateOcean(dt) {
-  const worldMode = state.config.terrain === 'world' && earth.ready;
-  ocean.setVisible(worldMode && world.earthSeaNear(tank.s - 220, tank.s + 260));
+const _invTankMat = new THREE.Matrix4();
+const OCEAN_STORM = { summer: 0.14, clear: 0.34, heatwave: 0.24, hurricane: 2.4, tornado: 1.9, tornado_outbreak: 1.9, derecho: 1.8, thunderstorm: 1.35, monsoon_flood: 1.45, blizzard: 1.15, ice_storm: 1.1, rain: 0.85, acid_rain: 0.85, snow: 0.75, fog: 0.55 };
+function updateOcean(dt, instant = false) {
+  ocean.setVisible(true); // 100% sea-based catamaran engine: ocean is always active!
   const tp = tank.group.position;
   const sunElev = Math.sin((state.dayFraction - 0.25) * Math.PI * 2);
   const day = THREE.MathUtils.clamp((sunElev + 0.18) / 0.55, 0, 1);
   _ocFwd.set(0, 0, -1).applyQuaternion(tank.group.quaternion);
   tank.group.updateMatrixWorld();
+  _invTankMat.copy(tank.group.matrixWorld).invert();
   _ocLampA.set(0, 6.2, -7.8);
   tank.group.localToWorld(_ocLampA);
   _ocLampB.set(0, 4.8, 8.2);
   tank.group.localToWorld(_ocLampB);
   _ocSun.copy(day > 0.3 ? world.sunMesh.position : world.moonMesh.position).normalize();
   if (_ocSun.y < 0.05) _ocSun.y = 0.05;
-  const storm = OCEAN_STORM[weather.current] || 0.6;
+  const ssKey = state.config.seaState || 'auto';
+  const ssPreset = SEA_STATES[ssKey];
+  const baseStorm = ssPreset && ssPreset.amp !== null ? ssPreset.amp : (OCEAN_STORM[weather.current] ?? 0.55);
+  const isSummer = weather.current === 'summer';
+  const isClear = weather.current === 'clear';
+  const isBrightClear = isSummer || isClear;
+  const clearSkyTarget = isBrightClear ? 1.0 : 0.0;
   ocean.update(dt, {
-    storm: storm + (weather.gustStrength || 0) * 0.15,
-    gain: 0.62 / Math.max(0.3, renderer.toneMappingExposure),
+    storm: baseStorm + (ssKey === 'auto' ? (weather.gustStrength || 0) * 0.15 : 0),
+    instant,
+    gain: isBrightClear
+      ? THREE.MathUtils.lerp(0.62 / Math.max(0.3, renderer.toneMappingExposure), 1.08, day)
+      : 0.62 / Math.max(0.3, renderer.toneMappingExposure),
     night: 1 - day,
-    skyBright: (storm < 0.7 ? 1.25 : 1.0) * (0.75 + day * 0.25),
+    skyBright: (baseStorm < 0.7 ? 1.25 : 1.0) * (0.05 + 0.95 * Math.pow(day, 0.85)),
+    clearSky: clearSkyTarget,
+    summerMix: isSummer ? 1.0 : 0.0,
+    skyZenith: world.skyUniforms ? world.skyUniforms.uZenithColor.value : null,
+    skyHoriz: world.skyUniforms ? world.skyUniforms.uHorizonColor.value : null,
+    sunCol: world.skyUniforms ? world.skyUniforms.uSunColor.value : null,
     sunDir: _ocSun,
-    sunStrength: storm < 0.7 ? 0.9 : 0.35,
+    sunStrength: day > 0.15 ? (isBrightClear ? (isSummer ? 1.45 : 1.25) : baseStorm < 0.7 ? 0.9 : 0.35) : 0.22,
     flash: weather.lightningFlash || 0,
     fogColor: world.fog.color,
     fogDensity: world.fog.density,
     tankPos: tp,
     tankFwd: _ocFwd,
     tankSpeed: tank.speed,
-    camPos: tp,
+    camPos: player && player.mode === 'swimming' ? player.worldPos : tp,
     lampA: _ocLampA,
     lampB: _ocLampB,
     lamp: 0, // r13/r14 owner: no outside lights, so no lamp glints on the water
-    hullCut: lastInsideFlag ? 1 : 0, // r14: no sea surface inside the cabin
+    hullCut: !player.chaseView && player.mode === 'inside' ? 1 : 0, // r27c: cutout ONLY when camera is inside the boat (invisible from outside, still zero water inside in storms!)
+    invTankMat: _invTankMat,
   });
-  // over open water the storm sky replaces the procedural sky's sun disc and cloud decks
+  // over open water the storm sky replaces the procedural sky's sun disc and cloud decks;
+  // in Summer / Clear, keep the procedural blue sky, visible warm sun & glare, and hide murky clouds!
   if (ocean.visible > 0.5) {
-    world.sunMesh.visible = false;
-    if (world.sunGlare) world.sunGlare.visible = false;
+    if (!isBrightClear) {
+      world.sunMesh.visible = false;
+      if (world.sunGlare) world.sunGlare.visible = false;
+    }
     if (world.cloudLayers) for (const cl of world.cloudLayers) cl.mesh.visible = false;
     world._oceanHidClouds = true;
   } else if (world._oceanHidClouds) {
@@ -169,7 +191,16 @@ function updateOcean(dt) {
 let interior = new TankInterior(tank.group, textures);
 let player = new PlayerController(camera, canvas, tank, interior, scene, route, sound);
 let dog = new DogCompanion(tank.group, scene, route, sound, textures);
+dog.interior = interior;
+player.wander.onNewTarget = (spot) => {
+  if (!dog.isOutside && dog.behavior !== 'sleep' && Math.random() < 0.42) {
+    dog.behavior = 'follow';
+    dog.behaviorTimer = 10 + Math.random() * 8;
+  }
+};
 let zombies = new ZombieSystem(scene, route, sound);
+let seaLife = new SeaLifeSystem(scene, ocean, addLog);
+window.__seaLife = seaLife;
 
 // Runtime flags
 let phase = 'setup'; // 'setup' | 'playing' | 'paused' | 'gameover'
@@ -244,7 +275,7 @@ function applyNewConfig(cfg, savedPayload = null) {
   if (worldMode) {
     journeyRestored = !!(savedPayload && savedPayload.journey && journey.restore(savedPayload.journey, 0));
     if (!journeyRestored) {
-      const startCity = earth.findCity(state.config.startCity || 'London') || earth.findCity('London');
+      const startCity = earth.findCity(state.config.startCity || 'Southampton') || earth.findCity('Southampton') || earth.findCity('London') || earth.cities[0];
       journey.start(startCity ? startCity.id : 0, 0);
     }
     route.themeAt = (s) => journey.routeThemeAtS(Math.max(0, s));
@@ -278,6 +309,10 @@ function applyNewConfig(cfg, savedPayload = null) {
   );
   weather.syncSnowForTheme(initTheme);
 
+  // Apply chosen boat type (Catamaran or Trawler only; legacy saves default to catamaran)
+  const validBoat = state.config.boatType === 'trawler' ? 'trawler' : 'catamaran';
+  state.config.boatType = validBoat;
+  tank.setBoatType(validBoat);
   // Reset tank & entities
   // Earth journeys restart the 3D route at s = 0 each session (the journey keeps the real distance)
   tank.s = savedPayload && !worldMode ? savedPayload.tank.s : 0;
@@ -294,27 +329,29 @@ function applyNewConfig(cfg, savedPayload = null) {
     w.hp = 100;
     interior._syncWindowVisual(w);
   }
-  // Close all doors
-  for (const d of Object.values(interior.doors)) {
-    d.open = false;
-    d.collider.active = true;
+  // Close cabin doors & stern swim gate; keep bridge hatch open initially
+  for (const [dName, d] of Object.entries(interior.doors)) {
+    const startOpen = dName === 'door_bridge_hatch';
+    d.open = startOpen;
+    if (d.collider) d.collider.active = !startOpen;
   }
 
   poiManager.reset(tank.s);
   zombies.reset();
+  seaLife.reset();
 
   // Reset player
   player.mode = 'inside';
   player.pistolMesh.visible = false;
   tank.group.add(player.rig);
   if (savedPayload && savedPayload.player) {
-    player.floorLevel = savedPayload.player.floorLevel || 0;
+    player.floorLevel = savedPayload.player.floorLevel != null ? savedPayload.player.floorLevel : 1;
     player.localPos.fromArray(savedPayload.player.localPos || DEFAULT_SPAWN_LOCAL);
     player.yaw = savedPayload.player.yaw || 0;
     player.pitch = savedPayload.player.pitch || -0.04;
     player.ensureUnstuck();
   } else {
-    player.floorLevel = 0;
+    player.floorLevel = 1;
     player.localPos.set(...DEFAULT_SPAWN_LOCAL);
     player.yaw = 0;
     player.pitch = -0.04;
@@ -323,16 +360,16 @@ function applyNewConfig(cfg, savedPayload = null) {
 
   dog.isOutside = false;
   tank.group.add(dog.group);
-  dog.localPos.set(1.14, LOWER_FLOOR_Y, -0.75);
+  dog.localPos.set(1.06, UPPER_FLOOR_Y, 0.68);
 
   if (!savedPayload) {
     if (worldMode) {
       const start = earth.cities[journey.startId];
-      addLog(`IRONHEARTH rolling out of ${start.name}, ${start.country} at 2.5 mph. Press M for the world map to pick a destination; 1 / 2 / 3 = gears (2.5 / 10 / 25 mph).`, 'info');
+      addLog(`IRONHEARTH 50ft Catamaran setting sail from ${start.name}, ${start.country}. Press M for the ocean chart; 1 / 2 / 3 = throttle gears (4 / 10 / 18 mph).`, 'info');
     } else {
-      addLog(`IRONHEARTH rolling at 2.5 mph across ${state.config.terrain} terrain.`, 'info');
+      addLog(`IRONHEARTH 50ft Catamaran underway across open seas.`, 'info');
     }
-    addLog(`${state.config.dogName} is resting by the heater. Reactor ∞ nominal.`, 'info');
+    addLog(`${state.config.dogName} is curled up in the saloon. Power core ∞ nominal.`, 'info');
   } else {
     addLog('Resumed saved journey.', 'info');
     if (offlineReport) {
@@ -382,13 +419,96 @@ function handleInteract() {
     return;
   }
   if (it.type === 'ladder') {
-    player.climbLadder(it.data.dir);
+    const ok = player.climbLadder(it.data.dir);
+    if (ok === false) addLog('Open the weatherproof bridge hatch first (E).', 'warn');
     return;
   }
   if (it.type === 'door') {
-    const ok = interior.toggleDoor(it.data.name, tank.isStopped());
-    if (ok) sound.playDoor();
-    else addLog('Stop the tank before opening the rear hatch!', 'warn');
+    const ok = interior.toggleDoor(it.data.name, true);
+    if (ok) {
+      sound.playDoor();
+      if (it.data.name === 'door_bridge_hatch') {
+        const isOpen = interior.doors.door_bridge_hatch.open;
+        addLog(isOpen ? 'Weatherproof bridge hatch OPENED.' : 'Weatherproof bridge hatch CLOSED — rain & wind sealed out.', 'info');
+      }
+    }
+    return;
+  }
+  if (it.type === 'swim_gate') {
+    const sg = interior.doors.door_swim_gate;
+    if (!sg) return;
+    if (!sg.open) {
+      if (!tank.isStopped()) {
+        addLog('Stop the boat (F) before opening the stern swim gate!', 'warn');
+        sound.playUI();
+        return;
+      }
+      interior.toggleDoor('door_swim_gate');
+      sound.playDoor();
+      addLog('Stern swim gate OPENED. Press E again to jump in and swim with Rusty!', 'info');
+      return;
+    }
+    if (player.enterSwimming()) {
+      addLog(`Jumped off the stern into the sea! ${state.config.dogName} is swimming with you — watch for sharks!`, 'info');
+    } else {
+      addLog('Cannot swim while the boat is moving! Stop the boat (F) first.', 'warn');
+    }
+    return;
+  }
+  if (it.type === 'climb_swim_ladder') {
+    if (player.exitSwimming()) {
+      addLog('Climbed the stern boarding ladder back onto the deck.', 'info');
+    }
+    return;
+  }
+  if (it.type === 'fishing_rod') {
+    const nowSec = performance.now() * 0.001;
+    if (window.__lastFishCast && nowSec - window.__lastFishCast < 3.5) {
+      addLog('Reeling in the line… wait a moment before casting again.', 'info');
+      return;
+    }
+    window.__lastFishCast = nowSec;
+    player.triggerInteractHand('tool');
+    sound.playUI();
+    const roll = Math.random();
+    if (roll < 0.65) {
+      const qty = roll < 0.20 ? 2 : 1;
+      const fishNames = ['Sea Bass', 'Mackerel', 'Atlantic Cod', 'Red Snapper', 'Mahi-Mahi'];
+      const fish = fishNames[Math.floor(Math.random() * fishNames.length)];
+      state.inventory.food = (state.inventory.food || 0) + qty;
+      state.needs.morale = Math.min(100, (state.needs.morale || 80) + 6);
+      addLog(`Caught a fresh ${fish}! (+${qty} Food, +6% Morale)`, 'info');
+    } else {
+      addLog('Cast the fishing line — a nibble, but the fish slipped away!', 'info');
+    }
+    return;
+  }
+  if (it.type === 'deck_radio') {
+    music.onUserGesture();
+    const res = music.cycleMedia('radio');
+    interior.setDeckRadioOn(res.playing);
+    if (res.playing) interior.setTvOn(false);
+    sound.playUI();
+    addLog(res.playing ? `Deck Radio playing: ${res.title}` : 'Deck Radio switched OFF.', 'info');
+    return;
+  }
+  if (it.type === 'saloon_tv') {
+    music.onUserGesture();
+    const res = music.cycleMedia('tv');
+    if (res.playing) {
+      if (res.action === 'next') interior.tvSceneIndex = (interior.tvSceneIndex + 1) % 4;
+      interior.tvTrackTitle = res.title;
+      interior.setDeckRadioOn(false);
+    }
+    interior.setTvOn(res.playing);
+    sound.playUI();
+    addLog(res.playing ? `Saloon TV ON — ${res.title}` : 'Saloon TV switched OFF.', 'info');
+    return;
+  }
+  if (it.type === 'curtain') {
+    const closed = interior.toggleCurtain(it.data.name);
+    sound.playUI();
+    addLog(closed ? `Closed ${it.data.label || 'curtains'}.` : `Opened ${it.data.label || 'curtains'} to view the sea.`, 'info');
     return;
   }
   if (it.type === 'exit_outside') {
@@ -400,17 +520,20 @@ function handleInteract() {
     return;
   }
   if (it.type === 'rest') {
-    // E while resting: in bed toggles sit <-> lie; on the sofa stands up
+    // E while resting: in bed toggles sit <-> lie; on a sofa stands up
     if (player.rest && player.rest.kind === 'bedSit') player.startRest('bedLie');
     else if (player.rest && player.rest.kind === 'bedLie') player.startRest('bedSit');
+    else if (player.rest && player.rest.kind === 'bedSit2') player.startRest('bedLie2');
+    else if (player.rest && player.rest.kind === 'bedLie2') player.startRest('bedSit2');
     else player.standUp();
     sound.playUI();
     return;
   }
   if (it.type === 'bed') {
-    player.startRest('bedSit');
+    const isGuest = it.data && it.data.bed === 'guest';
+    player.startRest(isGuest ? 'bedSit2' : 'bedSit');
     sound.playUI();
-    addLog('Climbed into bed and pulled the blanket over you. E: lie down / sit up, Z: sleep, W A S D: get up.', 'info');
+    addLog(`Climbed into the ${isGuest ? 'Second Bedroom' : 'Master Bedroom'} berth. E: lie down / sit up, Z: sleep, W A S D: get up.`, 'info');
     return;
   }
   if (it.type === 'lounge') {
@@ -475,6 +598,53 @@ function handleInteract() {
   }
   if (it.type === 'eat') {
     if (survival.eat()) sound.playUI();
+    return;
+  }
+  if (it.type === 'provisions_food') {
+    const inv = state.inventory;
+    if (inv.food < 32) {
+      inv.food = Math.min(32, inv.food + 4);
+      sound.playUI();
+      addLog(`Restocked +4 Food Tins from the chest freezer (${inv.food} tins).`, 'info');
+    } else if (survival.eat()) {
+      sound.playUI();
+    }
+    return;
+  }
+  if (it.type === 'provisions_water') {
+    const inv = state.inventory;
+    if (inv.water < 95) {
+      inv.water = Math.min(100, inv.water + 25);
+      player.triggerInteractHand('mug');
+      sound.playDrink();
+      addLog(`Drew +25 L fresh water from the reserve tank (${Math.round(inv.water)} L).`, 'info');
+    } else if (survival.drink()) {
+      player.triggerInteractHand('mug');
+      sound.playDrink();
+    }
+    return;
+  }
+  if (it.type === 'provisions_parts') {
+    const inv = state.inventory;
+    if (inv.parts < 20) {
+      inv.parts = Math.min(20, inv.parts + 2);
+      player.triggerInteractHand('tool');
+      sound.playLadderClank();
+      addLog(`Took +2 Spare Parts from the provisions store (${inv.parts} parts).`, 'info');
+    } else {
+      addLog('Spare parts stores are already full (20).', 'info');
+    }
+    return;
+  }
+  if (it.type === 'provisions_meds') {
+    const inv = state.inventory;
+    if (inv.meds < 10) {
+      inv.meds = Math.min(10, inv.meds + 1);
+      sound.playUI();
+      addLog(`Restocked +1 Medkit from the first-aid cabinet (${inv.meds} meds).`, 'info');
+    } else if (survival.useMedkit()) {
+      sound.playUI();
+    }
     return;
   }
   if (it.type === 'medkit') {
@@ -641,6 +811,7 @@ function whenEarthReady(needed, fn) {
 
 const hud = new GameHUD({
   onStartNew: (cfg) => whenEarthReady(cfg.terrain === 'world', () => applyNewConfig(cfg, null)),
+  onBoatPreview: (boatType) => tank.setBoatType(boatType),
   onContinue: () => {
     const saved = loadSavedGame();
     if (saved) whenEarthReady(saved.state.config.terrain === 'world', () => applyNewConfig(saved.state.config, saved));
@@ -697,8 +868,9 @@ const hud = new GameHUD({
     statusOpen = false;
     player.exitPointerLock();
     hudReady = true;
-hud.showSetup(hasSavedGame());
-hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shadowsEnabled, pipeline.renderScale);
+    hud.showSetup(hasSavedGame());
+    showMainMenu();
+    hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shadowsEnabled, pipeline.renderScale);
   },
   onQuickEat: () => {
     if (survival.eat()) {
@@ -726,6 +898,8 @@ hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shad
       }
     } else if (key === 'graphics') {
       applyGraphicsQuality(val);
+    } else if (key === 'filter') {
+      pipeline.setFilter(val);
     } else if (key === 'postFx') {
       pipeline.setPostFx(val);
     } else if (key === 'shadows') {
@@ -744,6 +918,10 @@ hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shad
       sound.setCategoryVolume('vehicle', val);
     } else if (key === 'volEffects') {
       sound.setCategoryVolume('effects', val);
+    } else if (key === 'musicOn') {
+      music.setBgmEnabled(val);
+    } else if (key === 'volMusic') {
+      music.setBgmVolume(val);
     } else if (key === 'muffle') {
       sound.setMuffleIntensity(val);
     } else if (key === 'speed') {
@@ -763,7 +941,7 @@ hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shad
 
 hudReady = true;
 earthReady.then(() => {
-  if (earth.ready) hud.setCityList(earth.cities.slice(0, 1500));
+  if (earth.ready) hud.setCityList(earth.cities);
 });
 mapUI = new EarthMapUI({
   earth,
@@ -802,7 +980,7 @@ mapUI = new EarthMapUI({
   },
 });
 hud.showSetup(hasSavedGame());
-hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shadowsEnabled, pipeline.renderScale);
+hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shadowsEnabled, pipeline.renderScale, pipeline.adaptiveResEnabled, pipeline.filterName, music.bgmEnabled, music.bgmVolume);
 
 // ---- r12: Google sign-in + cloud save ----
 let cloudPushAccum = 0;
@@ -819,19 +997,70 @@ const cloud = new CloudSave({
   onSignedIn: () => closeLoginScreen(),
 });
 
-// ---- r15: sign-in screen first; "Play without signing in" goes straight to setup ----
+// ---- r22: Screen 1 (Login/Sign-Up) -> Screen 2 (Continue Current Journey / Start a New Journey) -> Screen 3 (Setup) ----
 const loginScreen = document.getElementById('login-screen');
-function closeLoginScreen() {
-  if (!loginScreen || loginScreen.classList.contains('hidden')) return;
-  loginScreen.classList.add('hidden');
-  if (phase === 'setup') hud.setupScreen.classList.remove('hidden');
+const menuScreen = document.getElementById('menu-screen');
+const btnMenuContinue = document.getElementById('btn-menu-continue');
+const menuContinueNote = document.getElementById('menu-continue-note');
+const btnMenuNew = document.getElementById('btn-menu-new');
+const btnMenuBack = document.getElementById('btn-menu-back');
+const btnSetupBack = document.getElementById('btn-setup-back');
+
+function syncMenuContinueState() {
+  const canCont = hasSavedGame();
+  if (btnMenuContinue) btnMenuContinue.disabled = !canCont;
+  if (menuContinueNote) menuContinueNote.textContent = canCont ? 'Resume where you left off' : 'No saved journey yet — start a new voyage below';
+  const legacyBtn = document.getElementById('btn-continue-save');
+  if (legacyBtn) legacyBtn.classList.toggle('hidden', !canCont);
 }
+
+function showMainMenu() {
+  if (loginScreen) loginScreen.classList.add('hidden');
+  hud.setupScreen.classList.add('hidden');
+  syncMenuContinueState();
+  if (menuScreen) menuScreen.classList.remove('hidden');
+}
+
+function closeLoginScreen() {
+  if (loginScreen) loginScreen.classList.add('hidden');
+  if (phase === 'setup') showMainMenu();
+}
+
+if (btnMenuContinue) {
+  btnMenuContinue.addEventListener('click', () => {
+    if (!hasSavedGame()) return;
+    hud.enterFullscreen();
+    const saved = loadSavedGame();
+    if (saved) whenEarthReady(saved.state.config.terrain === 'world', () => applyNewConfig(saved.state.config, saved));
+  });
+}
+if (btnMenuNew) {
+  btnMenuNew.addEventListener('click', () => {
+    if (menuScreen) menuScreen.classList.add('hidden');
+    hud.showSetup(hasSavedGame());
+  });
+}
+if (btnMenuBack) {
+  btnMenuBack.addEventListener('click', () => {
+    if (menuScreen) menuScreen.classList.add('hidden');
+    if (loginScreen) loginScreen.classList.remove('hidden');
+  });
+}
+if (btnSetupBack) {
+  btnSetupBack.addEventListener('click', () => {
+    showMainMenu();
+  });
+}
+
 if (loginScreen) {
   document.getElementById('btn-login-skip').addEventListener('click', closeLoginScreen);
-  // Automated test browsers skip it unless the page is opened with ?login=1
-  const skipForTests = navigator.webdriver && !/[?&]login=1/.test(location.search);
-  if (skipForTests || cloud.connected) loginScreen.classList.add('hidden');
-  else hud.setupScreen.classList.add('hidden');
+  if (cloud.connected) {
+    showMainMenu();
+  } else {
+    hud.setupScreen.classList.add('hidden');
+    if (menuScreen) menuScreen.classList.add('hidden');
+    loginScreen.classList.remove('hidden');
+  }
 }
 
 // ---- r12: World panel (MORE → Weather · Time · Place) ----
@@ -846,6 +1075,7 @@ function relocateTo(cityId) {
   world.clearChunks();
   poiManager.reset(tank.s);
   zombies.reset();
+  seaLife.reset();
   lastAfloat = null;
   earthTempTimer = 0;
   weather.syncSnowForTheme(theme);
@@ -862,6 +1092,7 @@ const worldPanel = new WorldPanel({
       worldMode: state.config.terrain === 'world',
       weatherMode: weather.mode,
       weather: weather.current,
+      seaState: state.config.seaState || 'auto',
       dayFraction: state.dayFraction,
       terrain: state.config.terrain,
       where: h ? h.where : '',
@@ -882,6 +1113,11 @@ const worldPanel = new WorldPanel({
     );
     if (type === 'hurricane') weather.setExtremePhase?.('peak', weather.configuredHurricaneCat, { duration: 5 });
     addLog(`Weather changed: ${type === 'dynamic' ? 'dynamic (follows the land)' : type.replace(/_/g, ' ')}.`, 'info');
+  },
+  setSeaState: (ss) => {
+    state.config.seaState = SEA_STATES[ss] ? ss : 'auto';
+    updateOcean(0.016, true);
+    addLog(`Sea state set to ${SEA_STATES[state.config.seaState].label}.`, 'info');
   },
   setTime: (frac) => {
     state.dayFraction = Math.max(0, Math.min(0.999, frac));
@@ -1027,7 +1263,7 @@ window.addEventListener('keydown', (e) => {
       const on = interior.toggleAllLights();
       addLog(on ? 'All cabin lights switched ON.' : 'All cabin lights switched OFF.', 'info');
     } else {
-      const r = interior.toggleNearestLight(player.floorLevel, player.localPos.z);
+      const r = interior.toggleNearestLight(player.floorLevel, player.localPos.z, player.localPos.x);
       if (r) addLog(`${r.name} light switched ${r.on ? 'ON' : 'OFF'}. (N = this room, Shift+N = all lights)`, 'info');
     }
   } else if ((e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') && phase === 'playing') {
@@ -1148,6 +1384,22 @@ window.__IRONHEARTH__ = {
   _interior: () => interior,
   _player: () => player,
   _pipeline: () => pipeline,
+  _music: () => music,
+  _seaLife: () => seaLife,
+  setFilter: (name) => {
+    const f = pipeline.setFilter(name);
+    hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shadowsEnabled, pipeline.renderScale, pipeline.adaptiveResEnabled, f, music.bgmEnabled, music.bgmVolume);
+    return f;
+  },
+  setSeaState: (ss) => {
+    state.config.seaState = SEA_STATES[ss] ? ss : 'auto';
+    updateOcean(0.016, true);
+    return state.config.seaState;
+  },
+  spawnMonster: (kind) => seaLife.spawnMonster(kind, tank.group.position, _ocFwd),
+  enterSwimming: () => player.enterSwimming(),
+  exitSwimming: () => player.exitSwimming(),
+  setRoomLight: (roomId, on) => interior.setRoomLight(roomId, on),
   _zombies: () => zombies,
   _journey: () => journey,
   _earth: () => earth,
@@ -1190,14 +1442,26 @@ window.__IRONHEARTH__ = {
     player.pitch = pitch;
   },
   setDoorOpen: (name, open) => {
-    const mapped = name === 'toilet' || name === 'shower' ? 'wet_room' : name;
+    const aliases = { toilet: 'door_wetroom', shower: 'door_wetroom', wet_room: 'door_wetroom', bedroom: 'door_bedroom', lounge: 'door_storage', door_lounge: 'door_storage', storage: 'door_storage', cockpit: 'door_cockpit', bridge_hatch: 'door_bridge_hatch', hatch: 'door_bridge_hatch', swim_gate: 'door_swim_gate' };
+    const mapped = aliases[name] || name;
     const d = interior.doors[mapped];
-    if (!d) return;
-    d.open = open;
-    d.angle = open ? Math.PI * 0.56 : 0;
-    d.pivot.rotation.y = d.baseRotY + d.angle;
-    d.collider.active = !open;
+    if (!d) return false;
+    if (d.requireStopped && open && !tank.isStopped()) return false;
+    d.open = !!open;
+    if (d.kind === 'hinged') {
+      d.curRot = d.open ? d.rotOpen : d.rotClosed;
+      d.pivot.rotation.y = d.curRot;
+    } else if (d.kind === 'hatch') {
+      d.curRot = d.open ? d.rotOpen : d.rotClosed;
+      d.pivot.rotation.z = d.curRot;
+    } else if (d.kind === 'slide') {
+      d.curX = d.open ? d.xOpen : d.xClosed;
+      d.mesh.position.x = d.curX;
+    }
+    if (d.collider) d.collider.active = !d.open;
+    return true;
   },
+  setAllLights: (on) => interior.setAllLights(on),
   placeDog: (x, y, z, yaw = 0, behavior = 'sit') => {
     dog.placeForShot(x, y === null ? LOWER_FLOOR_Y : y, z, yaw, behavior);
   },
@@ -1205,10 +1469,16 @@ window.__IRONHEARTH__ = {
   _worldPanel: () => worldPanel,
   _weather: () => weather,
   _cloud: () => cloud,
+  _earth: () => earth,
+  _mapUI: () => mapUI,
+  _dog: () => dog,
+  _hud: () => hud,
   relocateTo: (name) => { const c = earth.findCity(name); return c ? relocateTo(c.id) : 'no city'; },
   setDayTime: (dayFraction, weatherType = null) => {
     state.dayFraction = dayFraction;
     if (weatherType) weather.setWeather(weatherType);
+    world.update(0.016, tank.group.position, tank.s, state.dayFraction, weather, false);
+    updateOcean(0.016, true);
   },
   setTerrainAndWeather: (terrainType, weatherType = 'clear') => {
     state.config.terrain = terrainType;
@@ -1400,15 +1670,17 @@ function animate(now) {
       weather.setInsideMode(false);
       tank.setInsideMode(false);
       interior.setInsideMode(false);
+      if (interior.setLowerDeckVisible) interior.setLowerDeckVisible(false);
+      if (tank.setExteriorSeal) tank.setExteriorSeal(true);
     }
-    // Live scenic polar blizzard driving preview behind the setup modal!
+    // Live scenic ocean sailing preview behind the setup modal!
     tank.update(rawDt, world.activeTheme, weather, state.dayFraction);
     world.update(rawDt, tank.group.position, tank.s, state.dayFraction, weather, false);
-    prewarmNewChunks();
+    updateOcean(rawDt);
     weather.update(rawDt, tank.group.position, world.activeTheme);
-    // Scenic external chase camera orbiting slowly around the red snow-cruiser
+    // Scenic external chase camera orbiting slowly around the compact boat
     const t = now * 0.00018;
-    _setupCamLocal.set(Math.sin(t) * 10 + 4, 5.2, -11.5);
+    _setupCamLocal.set(Math.sin(t) * 10 + 4.5, 5.2, -10.5);
     tank.group.localToWorld(_setupCamLocal);
     scene.add(player.rig);
     player.rig.position.copy(_setupCamLocal);
@@ -1440,40 +1712,35 @@ function animate(now) {
 
     const t0 = performance.now();
     if (state.config.terrain === 'world' && earth.ready) {
-      const afloat = journey.isSeaAtS(tank.s);
-      tank.floating = afloat;
-      tank.speedCap = afloat || journey.isSeaAtS(tank.s + 25) ? SEA_MPS : Infinity;
+      tank.floating = true;
+      tank.speedCap = SEA_MPS;
       tank.sOffset = journey.offset;
-      zombies.noSpawn = afloat;
+      zombies.noSpawn = true;
       earthTempTimer -= rawDt;
       if (earthTempTimer <= 0) {
         earthTempTimer = 2;
         const hp = journey.posAt(tank.s, {});
         const cl = journey.classAtS(tank.s);
-        // rough annual mean by latitude, adjusted for the ground under the tank
         let t = 27 - 0.0056 * hp.lat * hp.lat;
         t += [-1, -1, -22, -6, 5, -3, 3, 0, 0, 1, 0, -2, -8, 1, 0][cl] || 0;
         weather.earthBaseC = t;
       }
-      if (afloat !== lastAfloat) {
-        if (lastAfloat !== null) addLog(afloat ? 'IRONHEARTH is afloat — sealed hull, paddling treads, 8 mph max.' : 'Treads bite on land again.', 'info');
-        lastAfloat = afloat;
-      }
     } else {
       weather.earthBaseC = null;
-      tank.floating = false;
-      tank.speedCap = Infinity;
-      zombies.noSpawn = false;
-      lastAfloat = null;
+      tank.floating = true;
+      tank.speedCap = SEA_MPS;
+      zombies.noSpawn = true;
+      lastAfloat = true;
     }
     tank.update(simDt, world.activeTheme, weather, state.dayFraction);
     world.update(simDt, tank.group.position, tank.s, state.dayFraction, weather, false);
-    prewarmNewChunks();
     updateOcean(simDt);
+    seaLife.update(simDt, tank.group.position, _ocFwd, player, state, weather);
+    music.update(rawDt);
     state.activeTerrain = world.activeTheme;
     const t1 = performance.now();
     tank.group.updateMatrixWorld();
-    weather.setHull(tank.group.matrixWorld, 1.95 * BODY_SCALE_X + 0.2);
+    weather.setHull(tank.group.matrixWorld, 3.45);
     weather.update(rawDt, tank.group.position, world.activeTheme, {
       onLightning: (pos) => {
         sound.playThunder(pos);
@@ -1522,7 +1789,7 @@ function animate(now) {
       },
     });
     const t2 = performance.now();
-    poiManager.update(tank.s, world.activeTheme, now * 0.001);
+    // Sea-based engine: roadside land POIs disabled at sea
     if (state.config.terrain === 'world') {
       const destBefore = journey.destId;
       const destSBefore = journey.destS;
@@ -1541,8 +1808,8 @@ function animate(now) {
 
     player.update(rawDt, world.activeTheme, statusOpen || helpOpen, weather);
     interior.setRoofHatchOpen(player.isOnRoof());
-    dog.update(simDt, player, tank, zombies.zombies, state, world.activeTheme, addLog, weather);
-    zombies.update(simDt, tank, interior, player, state, world.activeTheme, weather, state.dayFraction, addLog);
+    dog.update(simDt, player, tank, [], state, world.activeTheme, addLog, weather);
+    // Zombies disabled: peaceful ocean voyage with rare sea wildlife only
 
     survival.update(simDt, tempC, weather, player.mode === 'outside', interior.getBrokenWindowCount(), dayLenSec, tank.solarDeploy > 0.7);
     events.update(simDt, state, world, interior, weather, tank, state.dayFraction);
@@ -1634,6 +1901,20 @@ function animate(now) {
     tank.muzzleLight ? tank.muzzleLight.intensity : 0,
     weather
   );
+  // Hide solid exterior hull fill while player is inside below-deck bedrooms/wet-room (floorLevel === 0)
+  // Hide below-deck interior box whenever viewing from outside (swimming, chase view, bridge) so it never shows between catamaran hulls or through lower hull!
+  const isBelowDeckNow = player.mode === 'inside' && player.floorLevel === 0 && !player.chaseView;
+  const showLowerDeck = player.mode === 'inside' && !player.chaseView && player.floorLevel <= 1;
+  world.isBelowDeck = isBelowDeckNow;
+  if (tank.setBelowDeckMode) {
+    tank.setBelowDeckMode(isBelowDeckNow);
+  }
+  if (tank.setExteriorSeal) {
+    tank.setExteriorSeal(!showLowerDeck);
+  }
+  if (interior.setLowerDeckVisible) {
+    interior.setLowerDeckVisible(showLowerDeck);
+  }
   // Phones: the cabin interior (~160 meshes) is not worth drawing from the outside view
   interior.group.visible = !(player.chaseView && pipeline.quality === 'low');
   if (player.chaseView) renderChaseView();

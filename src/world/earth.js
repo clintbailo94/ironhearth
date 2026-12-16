@@ -3,7 +3,7 @@
 // The 3D route distance `s` is local to this play session; the journey keeps an `offset` so
 // D = s + offset is the true distance travelled since the start city (keeps 3D coordinates small).
 
-import { noise2D } from './noise.js?v=20261213230418';
+import { noise2D } from './noise.js?v=20261216200440';
 
 export const K = 111320; // map units per degree (x = lon*K, y = -lat*K)
 export const CLS = {
@@ -18,9 +18,9 @@ export const CLASS_COLOURS = [
   [30, 66, 99], [44, 96, 134], [232, 238, 244], [152, 160, 140], [218, 190, 128], [176, 168, 146], [190, 128, 82],
   [168, 170, 104], [38, 108, 48], [156, 158, 72], [116, 158, 84], [46, 96, 56], [128, 108, 96], [150, 146, 140], [72, 108, 92],
 ];
-export const GEAR_MPH = [2.5, 10, 25];
+export const GEAR_MPH = [4, 10, 18];
 export const GEAR_MPS = GEAR_MPH.map((m) => m * 0.44704);
-export const SEA_MPS = 8 * 0.44704;
+export const SEA_MPS = 18 * 0.44704;
 
 const R = 6371008.8;
 const D2R = Math.PI / 180;
@@ -206,18 +206,143 @@ export class EarthData {
           }
         }
         const k = j * GW + i;
-        const w = water >= 5;
+        const w = water >= 4;
         this.gwater[k] = w ? 1 : 0;
-        // coastal land is a little slower so routes stay inland instead of skimming the shore
-        let f = w ? seaFactor : water > 0 ? Math.max(worst, 1.2) : worst;
+        // Sea-based catamaran engine: ocean is fast (1.0), land is heavily penalized so routes sail around continents
+        let f = w ? 1.0 : water > 0 ? 3.5 : 14.0;
         if (Math.abs(lat) > 80) f *= 6; // polar pack ice: avoid
         this.gcost[k] = f;
+      }
+    }
+    // r26b (Jarvis): the 0.25 deg grid closes narrow straits, which cut off the whole Mediterranean,
+    // Black Sea and Baltic. Re-open real sea links (straits + the Suez/Panama ship canals) as water cells.
+    const SEA_LINKS = [
+      [[35.97, -6.2], [35.95, -5.6], [36.05, -5.0]],                 // Gibraltar
+      [[39.95, 26.0], [40.05, 26.2], [40.2, 26.4], [40.4, 26.65], [40.55, 26.9], [40.65, 27.2]], // Dardanelles -> Marmara
+      [[48.45, -124.9], [48.3, -124.0], [48.25, -123.3], [48.4, -122.9]], // Juan de Fuca (Vancouver/Seattle)
+      [[-52.4, -68.3], [-52.55, -69.3], [-53.0, -70.4], [-53.15, -70.9]],  // Magellan (Punta Arenas)
+      [[36.95, -76.0], [37.5, -76.2], [38.3, -76.35], [39.2, -76.45]], // Chesapeake (Baltimore)
+      [[1.2, -49.6], [0.6, -50.3], [0.0, -51.0]],                      // Amazon north channel (Macapa)
+      [[40.95, 28.95], [41.1, 29.05], [41.25, 29.12]],               // Bosporus
+      [[45.25, 36.45], [45.35, 36.6], [45.45, 36.65]],               // Kerch
+      [[56.1, 12.6], [55.7, 12.7], [55.3, 12.85]],                   // Oresund
+      [[56.0, 10.9], [55.5, 10.95], [55.0, 11.0], [54.6, 10.9]],     // Great Belt
+      [[38.3, 15.6], [38.1, 15.65]],                                 // Messina
+      [[60.1, 28.0], [60.0, 29.0], [59.95, 30.2]],                   // Gulf of Finland (St Petersburg)
+      [[31.3, 32.3], [30.6, 32.3], [30.0, 32.55], [29.9, 32.55]],    // Suez Canal
+      [[9.4, -79.9], [9.1, -79.7], [8.9, -79.55]],                   // Panama Canal
+      [[12.65, 43.3], [12.45, 43.4]],                                // Bab-el-Mandeb
+    ];
+    for (const line of SEA_LINKS) {
+      for (let s = 0; s < line.length - 1; s++) {
+        const [la0, lo0] = line[s], [la1, lo1] = line[s + 1];
+        const n = Math.ceil(Math.hypot(la1 - la0, lo1 - lo0) / (GSTEP * 0.25)) + 1;
+        for (let t = 0; t <= n; t++) {
+          const la = la0 + (la1 - la0) * t / n, lo = lo0 + (lo1 - lo0) * t / n;
+          const j = Math.floor((90 - la) / GSTEP), i = Math.floor((lo + 180) / GSTEP);
+          if (j < 0 || j >= GH || i < 0 || i >= GW) continue;
+          const k = j * GW + i;
+          this.gwater[k] = 1;
+          this.gcost[k] = 1.0;
+        }
       }
     }
     this._g = new Float64Array(GW * GH);
     this._came = new Int32Array(GW * GH);
     this._closed = new Uint8Array(GW * GH);
     this._heap = new Heap();
+
+    // r26 (owner #18): BFS flood-fill over gwater from Mid-Atlantic open ocean (30N, 40W)
+    // Identifies the exact connected component reachable by the ocean-only A* (drops enclosed lakes / inland seas!)
+    const oceanReachable = new Uint8Array(GW * GH);
+    const seedCell = this._cell(30, -40);
+    if (this.gwater[seedCell]) {
+      const q = new Int32Array(GW * GH);
+      let qh = 0, qt = 0;
+      oceanReachable[seedCell] = 1;
+      q[qt++] = seedCell;
+      while (qh < qt) {
+        const k = q[qh++];
+        const j = (k / GW) | 0;
+        const i = k - j * GW;
+        for (let dj = -1; dj <= 1; dj++) {
+          const nj = j + dj;
+          if (nj < 0 || nj >= GH) continue;
+          for (let di = -1; di <= 1; di++) {
+            if (!di && !dj) continue;
+            let ni = i + di;
+            if (ni < 0) ni += GW;
+            else if (ni >= GW) ni -= GW;
+            const nk = nj * GW + ni;
+            if (!oceanReachable[nk] && this.gwater[nk]) {
+              oceanReachable[nk] = 1;
+              q[qt++] = nk;
+            }
+          }
+        }
+      }
+    }
+    this.oceanReachable = oceanReachable;
+
+    // Filter cities to COASTAL ONLY with verified open-ocean sea link (no inland seas / enclosed lakes!)
+    const rawCities = this.cities;
+    const coastal = [];
+    let totalCoastal = 0;
+    let droppedNoSeaRoute = 0;
+    const droppedSamples = [];
+    for (const c of rawCities) {
+      let bestDist = Infinity;
+      let seaLat = null;
+      let seaLon = null;
+      let hasAnyWater = false;
+      const baseCell = this._cell(c.lat, c.lon);
+      const cj = (baseCell / GW) | 0;
+      const ci = baseCell - cj * GW;
+      for (let dj = -3; dj <= 3; dj++) {
+        const nj = cj + dj;
+        if (nj < 0 || nj >= GH) continue;
+        const nlat = this.glat[nj];
+        for (let di = -3; di <= 3; di++) {
+          let ni = ci + di;
+          if (ni < 0) ni += GW;
+          else if (ni >= GW) ni -= GW;
+          const nk = nj * GW + ni;
+          if (!this.gwater[nk]) continue;
+          const nlon = -180 + (ni + 0.5) * GSTEP;
+          const d2 = (nlat - c.lat) ** 2 + (nlon - c.lon) ** 2;
+          if (d2 <= 0.56 && this.classAt(nlat, nlon) === CLS.SEA && isWater(this.classAtWarped(nlat, nlon))) {
+            hasAnyWater = true;
+            if (!oceanReachable[nk]) continue; // enclosed lake/inland sea — drop!
+            if (d2 < bestDist) {
+              bestDist = d2;
+              seaLat = nlat;
+              seaLon = nlon;
+            }
+          }
+        }
+      }
+      if (hasAnyWater) {
+        totalCoastal++;
+        if (seaLat !== null && bestDist <= 0.56) {
+          coastal.push({
+            ...c,
+            id: coastal.length,
+            lat: seaLat,
+            lon: seaLon,
+            landLat: c.lat,
+            landLon: c.lon,
+            seaLat,
+            seaLon,
+            coastal: true,
+          });
+        } else {
+          droppedNoSeaRoute++;
+          if (droppedSamples.length < 15) droppedSamples.push(`${c.name} (${c.country})`);
+        }
+      }
+    }
+    this.cities = coastal;
+    this.coastalCheckStats = { totalCoastal, kept: coastal.length, dropped: droppedNoSeaRoute, droppedSamples };
     this.ready = true;
     return this;
   }
@@ -296,11 +421,51 @@ export class EarthData {
     return j * GW + i;
   }
 
-  // A* over the 0.25 degree grid (8-connected, wraps east-west). Returns [[lat, lon], ...] or null.
+  _nearestSeaCell(lat, lon) {
+    const base = this._cell(lat, lon);
+    const reach = this.oceanReachable;
+    if (this.gwater[base] && (!reach || reach[base]) && isWater(this.classAtWarped(lat, lon))) return base;
+    const cj = (base / GW) | 0;
+    const ci = base - cj * GW;
+    for (let r = 1; r <= 6; r++) {
+      let best = -1;
+      let bestD = Infinity;
+      for (let dj = -r; dj <= r; dj++) {
+        const nj = cj + dj;
+        if (nj < 0 || nj >= GH) continue;
+        const nlat = this.glat[nj];
+        for (let di = -r; di <= r; di++) {
+          if (Math.abs(dj) !== r && Math.abs(di) !== r) continue;
+          let ni = ci + di;
+          if (ni < 0) ni += GW;
+          else if (ni >= GW) ni -= GW;
+          const nk = nj * GW + ni;
+          if (!this.gwater[nk]) continue;
+          if (reach && !reach[nk]) continue;
+          const nlon = -180 + (ni + 0.5) * GSTEP;
+          if (!isWater(this.classAtWarped(nlat, nlon))) continue;
+          const d = dj * dj + di * di;
+          if (d < bestD) { bestD = d; best = nk; }
+        }
+      }
+      if (best !== -1) return best;
+    }
+    return base;
+  }
+
+  nearestSeaLatLon(lat, lon) {
+    if (isWater(this.classAtWarped(lat, lon))) return [lat, lon];
+    const k = this._nearestSeaCell(lat, lon);
+    const j = (k / GW) | 0;
+    const i = k - j * GW;
+    return [this.glat[j], -180 + (i + 0.5) * GSTEP];
+  }
+
+  // A* over the 0.25 degree grid (ocean-only: boats sail strictly over water between coastal ports)
   findRoute(lat0, lon0, lat1, lon1) {
     const N = GW * GH;
-    const start = this._cell(lat0, lon0);
-    const goal = this._cell(lat1, lon1);
+    const start = this._nearestSeaCell(lat0, lon0);
+    const goal = this._nearestSeaCell(lat1, lon1);
     const g = this._g;
     const came = this._came;
     const closed = this._closed;
@@ -358,6 +523,8 @@ export class EarthData {
           else if (ni >= GW) ni -= GW;
           const nk = nj * GW + ni;
           if (closed[nk]) continue;
+          // Ocean-only routing: do not sail across inland continents
+          if (!gw[nk] && nk !== goal) continue;
           const dx = di * cellKm * (cosRow[j] + cosRow[nj]) * 0.5;
           const dy = dj * cellKm;
           const step = Math.sqrt(dx * dx + dy * dy) * (ck + cost[nk]) * 0.5 + (gw[k] !== gw[nk] ? SHORE : 0);
@@ -374,15 +541,17 @@ export class EarthData {
     const cells = [];
     for (let k = goal; k !== -1; k = came[k]) cells.push(k);
     cells.reverse();
-    // cell centres -> lat/lon, exact endpoints, then simplify per land/water run
-    const pts = [[lat0, lon0, this.gwater[start]]];
+    // cell centres -> lat/lon, water-verified endpoints, then simplify per run
+    const [sLat0, sLon0] = this.nearestSeaLatLon(lat0, lon0);
+    const [sLat1, sLon1] = this.nearestSeaLatLon(lat1, lon1);
+    const pts = [[sLat0, sLon0, 1]];
     for (let n = 1; n < cells.length - 1; n++) {
       const k = cells[n];
       const j = (k / GW) | 0;
       const i = k - j * GW;
       pts.push([glat[j], -180 + (i + 0.5) * GSTEP, this.gwater[k]]);
     }
-    pts.push([lat1, lon1, this.gwater[goal]]);
+    pts.push([sLat1, sLon1, 1]);
     // unwrap longitudes so the polyline is continuous across the date line
     for (let n = 1; n < pts.length; n++) {
       while (pts[n][1] - pts[n - 1][1] > 180) pts[n][1] -= 360;
@@ -497,16 +666,17 @@ export class EarthJourney {
     const c = this.earth.cities[cityId] || this.earth.cities[0];
     this.startId = c.id;
     this.offset = -tankS;
-    this._push(c.lat, c.lon);
-    // first heading: the direction with the most land ahead
+    const [sLat, sLon] = this.earth.nearestSeaLatLon(c.lat, c.lon);
+    this._push(sLat, sLon);
+    // first heading: the direction with the most open water ahead
     let best = 0;
     let bestScore = -1;
-    for (let a = 0; a < 12; a++) {
-      const brg = (a / 12) * Math.PI * 2;
+    for (let a = 0; a < 16; a++) {
+      const brg = (a / 16) * Math.PI * 2;
       let score = 0;
       for (let d = 1; d <= 6; d++) {
-        const [la, lo] = destPoint(c.lat, c.lon, brg, d * 15000);
-        if (!isWater(this.earth.classAt(la, lo))) score++;
+        const [la, lo] = destPoint(sLat, sLon, brg, d * 12000);
+        if (isWater(this.earth.classAtWarped(la, lo))) score++;
       }
       if (score > bestScore) {
         bestScore = score;
@@ -516,7 +686,7 @@ export class EarthJourney {
     this.heading = best;
     this._extendD(0);
     this._recomputeRuns(0);
-    this.trail.push([c.lat, c.lon]);
+    this.trail.push([sLat, sLon]);
   }
 
   // ---- position
@@ -608,15 +778,15 @@ export class EarthJourney {
     return t === 'ocean' ? 'flooded' : t;
   }
 
-  isSeaAtS(s) {
-    return isWater(this.classAtD(this.D(s)));
+  isSeaAtS(_s) {
+    return true; // Catamaran engine is 100% sea-based
   }
 
   classAtS(s) {
     return this.classAtD(this.D(s));
   }
 
-  // ---- free roaming: keep heading, steer round the sea while on land
+  // ---- free roaming: keep heading, steer strictly over open water (never onto land!)
   _extendD(D) {
     let added = false;
     let guard = 0;
@@ -625,23 +795,39 @@ export class EarthJourney {
       const la = this.lat[n - 1];
       const lo = this.lon[n - 1];
       if (n > 1) this.heading = bearing(this.lat[n - 2], this.lon[n - 2], la, lo);
-      const onLand = !isWater(this.earth.classAtWarped(la, lo));
       let brg = this.heading;
-      if (onLand) {
-        const offs = [0, 12, -12, 25, -25, 40, -40, 60, -60, 85, -85, 120, -120];
+      const offs = [0, 12, -12, 25, -25, 42, -42, 65, -65, 90, -90, 120, -120, 150, -150, 180];
+      let picked = false;
+      for (const o of offs) {
+        const b = this.heading + o * D2R;
+        const [a1, b1] = destPoint(la, lo, b, 5000);
+        const [a2, b2] = destPoint(la, lo, b, 15000);
+        if (isWater(this.earth.classAtWarped(a1, b1)) && isWater(this.earth.classAtWarped(a2, b2))) {
+          brg = b;
+          picked = true;
+          break;
+        }
+      }
+      if (!picked) {
         for (const o of offs) {
           const b = this.heading + o * D2R;
           const [a1, b1] = destPoint(la, lo, b, 5000);
-          const [a2, b2] = destPoint(la, lo, b, 15000);
-          if (!isWater(this.earth.classAtWarped(a1, b1)) && !isWater(this.earth.classAtWarped(a2, b2))) {
+          if (isWater(this.earth.classAtWarped(a1, b1))) {
             brg = b;
+            picked = true;
             break;
           }
         }
       }
-      // gentle wander so the way is not ruler-straight
-      brg += Math.sin(this.endD * 0.00013 + la) * 0.05;
-      const [nl, nlo] = destPoint(la, lo, brg, 5000);
+      // gentle wander when in open sea so the voyage feels natural
+      const wanderBrg = brg + Math.sin(this.endD * 0.00013 + la) * 0.05;
+      let [nl, nlo] = destPoint(la, lo, wanderBrg, 5000);
+      if (!isWater(this.earth.classAtWarped(nl, nlo))) {
+        [nl, nlo] = destPoint(la, lo, brg, 5000);
+      }
+      if (!isWater(this.earth.classAtWarped(nl, nlo))) {
+        [nl, nlo] = this.earth.nearestSeaLatLon(nl, nlo);
+      }
       this._push(Math.max(-85, Math.min(85, nl)), nlo);
       added = true;
     }
@@ -884,6 +1070,22 @@ export class EarthJourney {
     this.gear = d.gear || 0;
     this.offset = (d.Dnow || 0) - tankS;
     this._lastTrailD = d.Dnow || 0;
+    // Migrate older land-based saves immediately onto nearest open water
+    const cur = this.posAt(tankS, {});
+    if (!isWater(this.earth.classAtWarped(cur.lat, cur.lon))) {
+      const [sLat, sLon] = this.earth.nearestSeaLatLon(cur.lat, cur.lon);
+      const prevDest = this.destId;
+      this.reset();
+      this.startId = d.startId ?? null;
+      this.gear = d.gear || 0;
+      this.offset = -tankS;
+      this._push(sLat, sLon);
+      this._extendD(0);
+      if (prevDest !== null && this.earth.cities[prevDest]) {
+        this.setDestination(prevDest, tankS);
+      }
+      this.trail = [[sLat, sLon]];
+    }
     this._recomputeRuns(this.cum[0]);
     return true;
   }

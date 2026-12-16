@@ -10,6 +10,7 @@ export class WorldPanel {
     this.cb = cb;
     this.el = document.getElementById('world-modal');
     this.weatherSel = document.getElementById('wp-weather');
+    this.seaStateSel = document.getElementById('wp-sea-state');
     this.timeRange = document.getElementById('wp-time');
     this.timeVal = document.getElementById('wp-time-val');
     this.cityWrap = document.getElementById('wp-city-wrap');
@@ -23,6 +24,8 @@ export class WorldPanel {
     // Re-use the start screen's weather + terrain lists so the options always match
     const srcW = document.getElementById('opt-weather');
     if (srcW && this.weatherSel) this.weatherSel.innerHTML = srcW.innerHTML;
+    const srcS = document.getElementById('opt-sea-state');
+    if (srcS && this.seaStateSel) this.seaStateSel.innerHTML = srcS.innerHTML;
     const srcT = document.getElementById('opt-terrain');
     if (srcT && this.terrainSel) {
       this.terrainSel.innerHTML = srcT.innerHTML;
@@ -33,6 +36,10 @@ export class WorldPanel {
     this.weatherSel?.addEventListener('change', () => {
       this.cb.setWeather(this.weatherSel.value);
       this._say(`Weather set to ${this.weatherSel.selectedOptions[0]?.textContent.split(' (')[0].split(' —')[0]}.`);
+    });
+    this.seaStateSel?.addEventListener('change', () => {
+      if (this.cb.setSeaState) this.cb.setSeaState(this.seaStateSel.value);
+      this._say(`Sea state set to ${this.seaStateSel.selectedOptions[0]?.textContent}.`);
     });
     this.timeRange?.addEventListener('input', () => {
       const h = parseFloat(this.timeRange.value);
@@ -103,6 +110,7 @@ export class WorldPanel {
     const info = this.cb.getInfo();
     this.weatherSel.value = info.weatherMode === 'dynamic' ? 'dynamic' : info.weather;
     if (!this.weatherSel.value) this.weatherSel.value = 'dynamic';
+    if (this.seaStateSel) this.seaStateSel.value = info.seaState || 'auto';
     const h = (info.dayFraction % 1) * 24;
     this.timeRange.value = String(Math.round(h * 4) / 4);
     this.timeVal.textContent = hhmm(h);

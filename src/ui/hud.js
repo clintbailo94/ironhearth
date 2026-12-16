@@ -97,12 +97,14 @@ export class GameHUD {
       const cfg = {
         survivorName: document.getElementById('opt-survivor').value.trim() || 'Survivor',
         dogName: document.getElementById('opt-dog').value.trim() || 'Rusty',
+        boatType: document.getElementById('opt-boat')?.value || 'catamaran',
         terrain: document.getElementById('opt-terrain').value,
-        startCity: (document.getElementById('opt-start-city')?.value || 'London').trim() || 'London',
+        startCity: (document.getElementById('opt-start-city')?.value || 'Southampton').trim() || 'Southampton',
         weather: document.getElementById('opt-weather').value,
+        seaState: document.getElementById('opt-sea-state')?.value || 'auto',
         extremeEvents: document.getElementById('opt-extreme-events')?.value || 'occasional',
         hurricaneCategory: catVal === 0 ? 'random' : catVal,
-        zombies: document.getElementById('opt-zombies').value,
+        zombies: 'off',
         temperature: document.getElementById('opt-temperature').value,
         dayLengthMin: Number(document.getElementById('opt-daylen').value),
         difficulty: document.getElementById('opt-difficulty').value,
@@ -125,6 +127,12 @@ export class GameHUD {
     this.gearPill = document.getElementById('gear-pill');
     this.gearVal = document.getElementById('gear-val');
     if (this.gearPill) this.gearPill.addEventListener('click', () => this.cb.onGear && this.cb.onGear());
+    const boatSel = document.getElementById('opt-boat');
+    if (boatSel) {
+      boatSel.addEventListener('change', () => {
+        if (this.cb.onBoatPreview) this.cb.onBoatPreview(boatSel.value);
+      });
+    }
     const terrSel = document.getElementById('opt-terrain');
     const cityWrap = document.getElementById('start-city-wrap');
     if (terrSel && cityWrap) {
@@ -164,6 +172,12 @@ export class GameHUD {
     document.getElementById('set-graphics').addEventListener('change', (e) => {
       this.cb.onSettingChange('graphics', e.target.value);
     });
+    const filterEl = document.getElementById('set-filter');
+    if (filterEl) {
+      filterEl.addEventListener('change', (e) => {
+        this.cb.onSettingChange('filter', e.target.value);
+      });
+    }
     const postFxEl = document.getElementById('set-postfx');
     if (postFxEl) {
       postFxEl.addEventListener('change', (e) => {
@@ -200,6 +214,10 @@ export class GameHUD {
     if (volV) volV.addEventListener('input', (e) => this.cb.onSettingChange('volVehicle', Number(e.target.value)));
     const volE = document.getElementById('set-vol-effects');
     if (volE) volE.addEventListener('input', (e) => this.cb.onSettingChange('volEffects', Number(e.target.value)));
+    const musicOnEl = document.getElementById('set-music-on');
+    if (musicOnEl) musicOnEl.addEventListener('change', (e) => this.cb.onSettingChange('musicOn', e.target.checked));
+    const volM = document.getElementById('set-vol-music');
+    if (volM) volM.addEventListener('input', (e) => this.cb.onSettingChange('volMusic', Number(e.target.value)));
     const mufEl = document.getElementById('set-muffle');
     const mufVal = document.getElementById('set-muffle-val');
     if (mufEl) {
@@ -351,6 +369,10 @@ export class GameHUD {
 
   showGameplay(showHelp) {
     this.setupScreen.classList.add('hidden');
+    const menuEl = document.getElementById('menu-screen');
+    if (menuEl) menuEl.classList.add('hidden');
+    const loginEl = document.getElementById('login-screen');
+    if (loginEl) loginEl.classList.add('hidden');
     this.hud.classList.remove('hidden');
     this.crosshair.classList.remove('hidden');
     if (showHelp) this.helpOverlay.classList.remove('hidden');
@@ -400,15 +422,102 @@ export class GameHUD {
   }
 
   setGear(g) {
-    if (this.gearVal) this.gearVal.textContent = `${g + 1} · ${[2.5, 10, 25][g]} mph`;
+    if (this.gearVal) this.gearVal.textContent = `${g + 1} · ${[4, 10, 18][g]} mph`;
     if (this.gearPill) this.gearPill.dataset.gear = String(g + 1);
   }
 
-  // Fill the start-city suggestions once the Earth data is in
+  // Fill the searchable, country-grouped A-Z coastal start-port dropdown once Earth data is in
   setCityList(cities) {
-    const dl = document.getElementById('start-city-list');
-    if (!dl) return;
-    dl.innerHTML = cities.map((c) => `<option value="${String(c.name).replace(/"/g, '&quot;')}">${String(c.country).replace(/</g, '&lt;')}</option>`).join('');
+    this._coastalPorts = Array.isArray(cities) ? cities : [];
+    const hidden = document.getElementById('opt-start-city');
+    const trigger = document.getElementById('btn-start-port-trigger');
+    const labelEl = document.getElementById('start-port-label');
+    const panel = document.getElementById('start-port-panel');
+    const searchEl = document.getElementById('start-port-search');
+    const listEl = document.getElementById('start-port-list');
+    if (!hidden || !trigger || !panel || !searchEl || !listEl) return;
+
+    // Group ports by country A-Z, ports sorted A-Z inside each country
+    const byCountry = new Map();
+    for (const c of this._coastalPorts) {
+      const country = c.country || 'Other';
+      if (!byCountry.has(country)) byCountry.set(country, []);
+      byCountry.get(country).push(c);
+    }
+    const sortedCountries = [...byCountry.keys()].sort((a, b) => a.localeCompare(b));
+    this._groupedPorts = sortedCountries.map((country) => ({
+      country,
+      ports: byCountry.get(country).sort((a, b) => a.name.localeCompare(b.name)),
+    }));
+
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+
+    const renderList = (query = '') => {
+      const q = String(query || '').trim().toLowerCase();
+      const curVal = hidden.value;
+      const html = [];
+      let totalShown = 0;
+      for (const grp of this._groupedPorts) {
+        const countryMatch = q && grp.country.toLowerCase().includes(q);
+        const matches = q
+          ? grp.ports.filter((p) => countryMatch || p.name.toLowerCase().includes(q))
+          : grp.ports;
+        if (!matches.length) continue;
+        html.push(`<div class="port-group-hdr">${esc(grp.country)}</div>`);
+        for (const p of matches) {
+          const sel = p.name === curVal ? ' selected' : '';
+          html.push(`<button type="button" class="port-option${sel}" role="option" data-port="${esc(p.name)}" data-country="${esc(grp.country)}">${esc(p.name)}</button>`);
+          totalShown++;
+        }
+      }
+      if (!totalShown) {
+        html.push('<div class="port-empty">No matching coastal port with a sea route.</div>');
+      }
+      listEl.innerHTML = html.join('');
+    };
+
+    const selectPort = (name, country) => {
+      hidden.value = name;
+      if (labelEl) labelEl.textContent = country ? `${name} — ${country}` : name;
+      panel.classList.add('hidden');
+      trigger.setAttribute('aria-expanded', 'false');
+    };
+
+    // Default selection: Southampton if present, else first port
+    const def = this._coastalPorts.find((c) => c.name === hidden.value) || this._coastalPorts.find((c) => c.name === 'Southampton') || this._coastalPorts[0];
+    if (def) selectPort(def.name, def.country);
+    renderList('');
+
+    if (!this._portPickerBound) {
+      this._portPickerBound = true;
+      trigger.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const willOpen = panel.classList.contains('hidden');
+        panel.classList.toggle('hidden', !willOpen);
+        trigger.setAttribute('aria-expanded', String(willOpen));
+        if (willOpen) {
+          searchEl.value = '';
+          renderList('');
+          searchEl.focus();
+        }
+      });
+      searchEl.addEventListener('input', () => renderList(searchEl.value));
+      searchEl.addEventListener('click', (e) => e.stopPropagation());
+      listEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('button.port-option');
+        if (!btn) return;
+        e.preventDefault();
+        e.stopPropagation();
+        selectPort(btn.dataset.port, btn.dataset.country);
+      });
+      document.addEventListener('click', (e) => {
+        if (!panel.classList.contains('hidden') && !panel.contains(e.target) && !trigger.contains(e.target)) {
+          panel.classList.add('hidden');
+          trigger.setAttribute('aria-expanded', 'false');
+        }
+      });
+    }
   }
 
   setLoadingNote(text) {
@@ -423,19 +532,25 @@ export class GameHUD {
     document.getElementById('set-speed').value = String(speedMult);
   }
 
-  syncGraphicsControls(quality, postFx, shadows, renderScale, adaptiveRes = true) {
+  syncGraphicsControls(quality, postFx, shadows, renderScale, adaptiveRes = true, filterName = null, musicOn = null, musicVol = null) {
     const gEl = document.getElementById('set-graphics');
+    const fEl = document.getElementById('set-filter');
     const pEl = document.getElementById('set-postfx');
     const sEl = document.getElementById('set-shadows');
     const rEl = document.getElementById('set-renderscale');
     const rvEl = document.getElementById('set-renderscale-val');
     const aEl = document.getElementById('set-adaptiveres');
+    const mOnEl = document.getElementById('set-music-on');
+    const mVolEl = document.getElementById('set-vol-music');
     if (gEl) gEl.value = quality;
+    if (fEl && filterName) fEl.value = filterName;
     if (pEl) pEl.checked = !!postFx;
     if (sEl) sEl.checked = !!shadows;
     if (rEl) rEl.value = String(renderScale);
     if (rvEl) rvEl.textContent = `${Math.round(renderScale * 100)}%`;
     if (aEl) aEl.checked = !!adaptiveRes;
+    if (mOnEl && musicOn !== null) mOnEl.checked = !!musicOn;
+    if (mVolEl && musicVol !== null) mVolEl.value = String(musicVol);
   }
 
   setFpsCounter(visible, fps = 60, quality = 'medium') {

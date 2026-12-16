@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { hash2 } from './noise.js?v=20261213230418';
+import { hash2 } from './noise.js?v=20261216200440';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const THEMES = [
@@ -531,6 +531,7 @@ export class WorldSystem {
       depthWrite: false,
     });
     this.stars = new THREE.Points(starGeo, this.starMat);
+    this.stars.renderOrder = 0;
     this.skyGroup.add(this.stars);
 
     // Polar Aurora Borealis ribbons
@@ -1457,65 +1458,12 @@ export class WorldSystem {
 
     const centerIdx = Math.floor(tankS / this.chunkLength);
     // r13 (owner): shorter draw distance -> fewer chunks generated around the tank
-    const minIdx = centerIdx - 1;
-    const maxIdx = centerIdx + (this.quality === 'low' ? 1 : this.quality === 'ultra' ? 3 : 2);
-
-    // Spread chunk generation across frames (max 1 per frame after initial 2) to avoid hitches
-    let createdThisFrame = 0;
-    const maxCreate = this.chunks.size < 2 ? 2 : 1;
-    // Prioritize current and immediate next chunk first
-    const order = [centerIdx, centerIdx + 1, centerIdx - 1, centerIdx + 2, centerIdx + 3, centerIdx - 2, centerIdx + 4];
-    for (const idx of order) {
-      if (idx < minIdx || idx > maxIdx) continue;
-      if (!this.chunks.has(idx) && createdThisFrame < maxCreate) {
-        this.chunks.set(idx, this._createChunk(idx));
-        this.chunkGen = (this.chunkGen || 0) + 1; // r13: lets main prewarm shaders for new chunks
-        createdThisFrame++;
-      }
-    }
-    for (const [idx, chunk] of this.chunks.entries()) {
-      if (idx < minIdx || idx > maxIdx) {
-        this._disposeChunk(chunk);
-        this.chunks.delete(idx);
-      } else {
-        // Exterior culling when player is inside the tank: hide far chunks outside window range
-        if (this.isInside) {
-          chunk.group.visible = idx >= centerIdx - 1 && idx <= centerIdx + 2;
-        } else {
-          chunk.group.visible = true;
-        }
-      }
-    }
-
-    // Animate water waves, swamp bubbles, vegetation wind/snap, wet surfaces & rising storm flood
+    // Sea-based catamaran engine: ocean.js renders the entire sea surface; no land/road chunks needed.
+    if (this.chunks.size > 0) this.clearChunks();
     const t = performance.now() * 0.001;
     this.windUniforms.uWindTime.value = t;
     this.windUniforms.uWindStrength.value = weather ? Math.min(3.2, weather.gustStrength) : 0.35;
-    const snapTarget =
-      weather && ((weather.windMph > 95 && weather.phase !== 'eye') || weather.phase === 'aftermath') ? 1.0 : 0.0;
-    this.windUniforms.uWindSnap.value += (snapTarget - this.windUniforms.uWindSnap.value) * Math.min(1, dt * 1.5);
-
-    // Wet ground surfaces (lower roughness & darker albedo when wet)
-    const wet = weather ? weather.wetness || 0 : 0;
-    const wetTint = 1.0 - wet * 0.24;
-    for (const c of this.chunks.values()) {
-      if (c.groundMat) {
-        c.groundMat.roughness = Math.max(0.16, c.baseRoughness * (1.0 - wet * 0.62));
-        c.groundMat.color.setRGB(wetTint, wetTint, Math.min(1, wetTint + wet * 0.04));
-      }
-    }
-
-    // Rising floodwater plane (storm surge in hurricanes / monsoon flood)
-    const floodLvl = weather ? weather.floodLevel || 0 : 0;
-    this.floodPlane.visible = floodLvl > 0.06;
-    if (this.floodPlane.visible) {
-      this.floodPlane.position.set(
-        tankPos.x,
-        tankPos.y - 0.12 + floodLvl + Math.sin(t * 2.4) * 0.07,
-        tankPos.z
-      );
-      this.floodPlane.material.opacity = Math.min(0.84, 0.35 + floodLvl * 0.45);
-    }
+    if (this.floodPlane) this.floodPlane.visible = false;
 
     for (const w of this.waterPlanes) {
       w.mesh.position.y = w.baseY + Math.sin(t * 2.1 + w.mesh.position.z * 0.05) * w.amp;
@@ -1548,16 +1496,28 @@ export class WorldSystem {
     const duskFactor = Math.max(0, 1 - Math.abs(sunElev) * 4.5);
 
     const pal = THEME_PALETTES[this.activeTheme] || THEME_PALETTES.polar;
-    const skyColor = this._tmpColor1.lerpColors(pal.skyNight, pal.skyDay, dayFactor);
-    skyColor.lerp(pal.skyDusk, duskFactor * 0.48);
+    const isSummer = weather && weather.current === 'summer';
+    const isClear = weather && weather.current === 'clear';
+    const isBrightClear = isSummer || isClear;
+    const nightDark = Math.pow(dayFactor, 0.85);
+    const pitchSky = this._tmpColor4.setHex(isBrightClear ? 0x020714 : 0x010205);
+    const daySkyCol = isBrightClear
+      ? this._tmpColor3.setHex(isSummer ? 0x1266cc : 0x1e72d0)
+      : pal.skyDay;
+    const skyColor = this._tmpColor1.lerpColors(pitchSky, daySkyCol, nightDark);
+    skyColor.lerp(pal.skyDusk, duskFactor * (isBrightClear ? 0.36 : 0.48));
 
-    const fogColor = this._tmpColor2.lerpColors(pal.fogNight, pal.fogDay, dayFactor);
-    fogColor.lerp(pal.skyDusk, duskFactor * 0.38);
+    const pitchFog = this._tmpColor3.setHex(isBrightClear ? 0x040d1e : 0x010306);
+    const dayFogCol = isBrightClear
+      ? new THREE.Color(isSummer ? 0x7ecdf7 : 0x90d2f5)
+      : pal.fogDay;
+    const fogColor = this._tmpColor2.lerpColors(pitchFog, dayFogCol, nightDark);
+    fogColor.lerp(pal.skyDusk, duskFactor * (isBrightClear ? 0.30 : 0.38));
 
     // Weather-specific atmospheric tinting (supports Hurricane Eye, Aftermath sunset, Cat 4-5 darkness)
     const wProf = weather.getProfile();
     const skyParams = weather.getEffectiveSkyParams ? weather.getEffectiveSkyParams() : wProf;
-    if (skyParams.skyTint) {
+    if (!isBrightClear && skyParams.skyTint) {
       skyColor.lerp(this._tmpColor3.setHex(skyParams.skyTint), skyParams.skyTintStrength || 0.55);
       fogColor.lerp(this._tmpColor3.setHex(skyParams.fogTint || skyParams.skyTint), skyParams.skyTintStrength || 0.62);
     }
@@ -1570,17 +1530,31 @@ export class WorldSystem {
     }
 
     // Update sky shader dome uniforms
+    const activeSunCol = isBrightClear
+      ? this._tmpColor3.setHex(isSummer ? 0xfff5d6 : 0xfff8ea)
+      : pal.sunColor;
     if (this.skyUniforms) {
-      const zenith = this._tmpColor4.copy(skyColor).multiplyScalar(0.62 + dayFactor * 0.22);
+      const zenith = isBrightClear
+        ? this._tmpColor4.lerpColors(
+            new THREE.Color(0x020612),
+            new THREE.Color(isSummer ? 0x0b4eb0 : 0x145cb8),
+            nightDark
+          )
+        : this._tmpColor4.copy(skyColor).multiplyScalar(0.62 + dayFactor * 0.22);
       this.skyUniforms.uZenithColor.value.copy(zenith);
       this.skyUniforms.uHorizonColor.value.copy(fogColor);
-      this.skyUniforms.uSunColor.value.copy(pal.sunColor);
+      this.skyUniforms.uSunColor.value.copy(activeSunCol);
       this.skyUniforms.uSunDir.value.copy(this.sunMesh.position).normalize();
-      this.skyUniforms.uSunStrength.value = THREE.MathUtils.clamp(dayFactor * (skyParams.sunMult || 1.0), 0.05, 1.4);
+      this.skyUniforms.uSunStrength.value = isBrightClear
+        ? THREE.MathUtils.clamp(dayFactor * (isSummer ? 1.45 : 1.28), 0.0, 1.55)
+        : THREE.MathUtils.clamp(dayFactor * (skyParams.sunMult || 1.0), 0.05, 1.4);
     }
     if (this.sunGlare) {
-      this.sunGlare.material.color.copy(pal.sunColor);
-      this.sunGlare.material.opacity = THREE.MathUtils.clamp(dayFactor * (skyParams.sunMult || 1.0) * 0.42, 0, 0.55);
+      this.sunGlare.material.color.copy(activeSunCol);
+      this.sunGlare.material.opacity = isBrightClear
+        ? THREE.MathUtils.clamp(dayFactor * (isSummer ? 0.78 : 0.65), 0, 0.85)
+        : THREE.MathUtils.clamp(dayFactor * (skyParams.sunMult || 1.0) * 0.42, 0, 0.55);
+      this.sunGlare.scale.setScalar(isBrightClear ? (isSummer ? 58 : 50) : 46);
     }
     // Animate layered cloud decks + lightning-lit clouds!
     if (this.cloudLayers) {
@@ -1598,8 +1572,13 @@ export class WorldSystem {
 
     this.scene.background.copy(skyColor);
     this.fog.color.copy(fogColor);
-    // r13: a minimum haze hides the nearer edge of the (shorter) generated world
-    this.fog.density = Math.max(0.009, (skyParams.fogDensity || wProf.fogDensity) * (0.85 + (1 - dayFactor) * 0.25));
+    // r13: a minimum haze hides the nearer edge of the (shorter) generated world;
+    // r27d: in Summer / Clear, push light fog far away so the sky and ocean stay crisp and clear!
+    if (isBrightClear) {
+      this.fog.density = (isSummer ? 0.0014 : 0.0020) * (0.85 + (1 - dayFactor) * 0.25);
+    } else {
+      this.fog.density = Math.max(0.009, (skyParams.fogDensity || wProf.fogDensity) * (0.85 + (1 - dayFactor) * 0.25));
+    }
 
     this.sun.position.set(
       tankPos.x + sunHoriz * 36,
@@ -1607,20 +1586,37 @@ export class WorldSystem {
       tankPos.z - 16
     );
     this.sun.target.position.copy(tankPos);
-    this.sun.color.copy(pal.sunColor);
-    // r14 (owner): inside the cabin, outside light is cut right down and the room's own lamps
-    // decide how bright it is (lamps off = very dim).
-    const lampLvl = this.interiorLampLevel == null ? 1 : this.interiorLampLevel;
-    const inMul = this.isInside ? 0.4 + 0.6 * lampLvl : 1;
-    this.sun.intensity = ((0.22 + dayFactor * 1.26) * (skyParams.sunMult || 1.0) + flash * 2.8) * inMul; // r13: dimmer, dark nights
+    this.sun.color.copy(activeSunCol);
+    // r25: Indoors, ambient/sun light is strongly reduced so room PointLights are the main light source
+    // (lights off = dark; only a little daylight through windows/portholes by day).
+    // Outside at night: realistically near pitch-black; day remains bright & warm in Summer/Clear.
+    const sunMult = skyParams.sunMult || 1.0;
+    if (this.isInside) {
+      if (this.isBelowDeck) {
+        // Below deck: only faint directional daylight through round portholes, very low flat ambient
+        this.sun.intensity = dayFactor * 0.05 * sunMult + flash * 0.30;
+        this.ambient.intensity = 0.006 + dayFactor * 0.028 + flash * 0.12;
+      } else {
+        // Main deck saloon: directional sunlight through framed windows, low flat ambient so corners stay cozy
+        this.sun.intensity = dayFactor * (isBrightClear ? 0.34 : 0.24) * sunMult + flash * 0.55;
+        this.ambient.intensity = 0.010 + dayFactor * (isBrightClear ? 0.095 : 0.068) + flash * 0.18;
+      }
+    } else if (isBrightClear) {
+      this.sun.intensity = (0.025 + nightDark * (isSummer ? 2.15 : 1.92)) + flash * 2.8;
+      this.ambient.intensity = 0.020 + nightDark * (isSummer ? 0.88 : 0.78) + flash * 0.75;
+    } else {
+      this.sun.intensity = (0.025 + nightDark * 1.455) * sunMult + flash * 2.8;
+      this.ambient.intensity = 0.020 + nightDark * 0.68 + flash * 0.75;
+    }
+    this.ambient.color.copy(isBrightClear && dayFactor > 0.15 ? this._tmpColor3.setHex(0xbde6ff) : skyColor);
+    this.ambient.groundColor.setHex(isBrightClear ? (isSummer ? 0x2b8da0 : 0x267494) : (pal.groundHemi || 0x34495e));
+    if (!this.isInside && nightDark < 0.5) {
+      this.ambient.groundColor.multiplyScalar(0.06 + nightDark * 1.88);
+    }
 
-    this.ambient.intensity = (0.32 + dayFactor * 0.38 + flash * 0.75) * inMul; // r13: dimmer, dark nights
-    this.ambient.color.copy(skyColor);
-    this.ambient.groundColor.setHex(pal.groundHemi || 0x34495e);
-
-    // Stars & Polar Aurora Borealis at night
+    // Stars & Polar Aurora Borealis at night (crisp starry sky on clear/summer nights!)
     const nightFactor = THREE.MathUtils.clamp(1 - dayFactor * 1.4, 0, 1);
-    this.starMat.opacity = nightFactor * 0.92;
+    this.starMat.opacity = nightFactor * (isBrightClear ? 1.0 : 0.92);
 
     const showAurora = (this.activeTheme === 'polar' || forceAurora) && nightFactor > 0.15;
     for (const r of this.auroraRibbons) {

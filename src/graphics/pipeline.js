@@ -24,6 +24,18 @@ const TERRAIN_GRADES = {
   grassland: { tint: [1.03, 1.03, 0.94], lift: [0.006, 0.008, -0.004],  sat: 1.10, contrast: 1.05, vig: 0.26, bloom: 0.20 },
 };
 
+// r27 (owner #16): In-game visual filter packs (Minecraft shader-pack style), saved in localStorage
+export const VISUAL_FILTERS = {
+  default:     { label: 'Default',     tint: [1.00, 1.00, 1.00], lift: [0.000, 0.000, 0.000], sat: 1.00, contrast: 1.00, vigAdd: 0.00, grain: 0.020, bloomAdd: 0.00, dof: 0.00, sepia: 0.00 },
+  cinematic:   { label: 'Cinematic',   tint: [1.03, 0.99, 0.96], lift: [-0.010, -0.008, 0.004], sat: 1.08, contrast: 1.12, vigAdd: 0.14, grain: 0.042, bloomAdd: 0.14, dof: 0.65, sepia: 0.05 },
+  warm_sunset: { label: 'Warm Sunset', tint: [1.14, 0.98, 0.82], lift: [0.018, 0.004, -0.014], sat: 1.18, contrast: 1.06, vigAdd: 0.08, grain: 0.022, bloomAdd: 0.12, dof: 0.00, sepia: 0.12 },
+  cool_nordic: { label: 'Cool Nordic', tint: [0.88, 0.98, 1.12], lift: [-0.014, 0.000, 0.018], sat: 0.92, contrast: 1.08, vigAdd: 0.06, grain: 0.018, bloomAdd: 0.04, dof: 0.00, sepia: 0.00 },
+  vintage:     { label: 'Vintage',     tint: [1.08, 1.00, 0.86], lift: [0.022, 0.014, 0.002], sat: 0.72, contrast: 0.94, vigAdd: 0.18, grain: 0.055, bloomAdd: 0.05, dof: 0.00, sepia: 0.42 },
+  noir:        { label: 'Noir (B&W)',  tint: [1.00, 1.00, 1.00], lift: [-0.018, -0.018, -0.018], sat: 0.00, contrast: 1.24, vigAdd: 0.22, grain: 0.052, bloomAdd: 0.02, dof: 0.00, sepia: 0.00 },
+  dreamy:      { label: 'Dreamy',      tint: [1.06, 1.02, 1.08], lift: [0.024, 0.018, 0.026], sat: 1.12, contrast: 0.92, vigAdd: 0.04, grain: 0.012, bloomAdd: 0.26, dof: 0.45, sepia: 0.00 },
+  vivid:       { label: 'Vivid',       tint: [1.02, 1.02, 1.04], lift: [-0.004, 0.000, 0.004], sat: 1.38, contrast: 1.12, vigAdd: 0.02, grain: 0.015, bloomAdd: 0.08, dof: 0.00, sepia: 0.00 },
+};
+
 const GradeVignetteGrainShader = {
   uniforms: {
     tDiffuse: { value: null },
@@ -38,6 +50,8 @@ const GradeVignetteGrainShader = {
     uRainStreaks: { value: 0.0 },
     uFrostVignette: { value: 0.0 },
     uHeatHaze: { value: 0.0 },
+    uDof: { value: 0.0 },
+    uSepia: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -59,6 +73,8 @@ const GradeVignetteGrainShader = {
     uniform float uRainStreaks;
     uniform float uFrostVignette;
     uniform float uHeatHaze;
+    uniform float uDof;
+    uniform float uSepia;
     varying vec2 vUv;
 
     float hash12(vec2 p) {
@@ -79,6 +95,20 @@ const GradeVignetteGrainShader = {
       vec4 texel = texture2D(tDiffuse, uv);
       vec3 col = texel.rgb;
 
+      // Lightweight edge depth-of-field / soft dreamy blur for Cinematic & Dreamy filter packs
+      if (uDof > 0.01) {
+        vec2 cOff = uv - 0.5;
+        float edgeBlur = smoothstep(0.18, 0.62, length(cOff)) * uDof * 0.0032;
+        if (edgeBlur > 0.0002) {
+          vec3 b = col * 0.40;
+          b += texture2D(tDiffuse, clamp(uv + vec2(edgeBlur, edgeBlur), 0.001, 0.999)).rgb * 0.15;
+          b += texture2D(tDiffuse, clamp(uv + vec2(-edgeBlur, edgeBlur), 0.001, 0.999)).rgb * 0.15;
+          b += texture2D(tDiffuse, clamp(uv + vec2(edgeBlur, -edgeBlur), 0.001, 0.999)).rgb * 0.15;
+          b += texture2D(tDiffuse, clamp(uv + vec2(-edgeBlur, -edgeBlur), 0.001, 0.999)).rgb * 0.15;
+          col = b;
+        }
+      }
+
       // Distinct warm cozy moody cabin grading inside (2700K dusk) vs cool weather-driven exterior
       vec3 interiorTint = vec3(0.95, 0.87, 0.76);
       vec3 interiorLift = vec3(-0.008, -0.010, -0.014);
@@ -92,6 +122,16 @@ const GradeVignetteGrainShader = {
       // Saturation
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(luma), col, uSaturation);
+
+      // Optional warm sepia tone (Vintage / Cinematic)
+      if (uSepia > 0.01) {
+        vec3 sep = vec3(
+          dot(col, vec3(0.393, 0.769, 0.189)),
+          dot(col, vec3(0.349, 0.686, 0.168)),
+          dot(col, vec3(0.272, 0.534, 0.131))
+        );
+        col = mix(col, sep, uSepia);
+      }
 
       // Camera lens rain streaks when outside in heavy rain / hurricane
       if (uRainStreaks > 0.01) {
@@ -209,6 +249,11 @@ export class GraphicsPipeline {
     this.renderScale = 1.0;
     this.targetRenderScale = 1.0;
     this.adaptiveResEnabled = true;
+    this.filterName = 'default';
+    try {
+      const savedFilter = localStorage.getItem('ironhearth_filter');
+      if (savedFilter && VISUAL_FILTERS[savedFilter]) this.filterName = savedFilter;
+    } catch {}
     this._lowFpsTimer = 0;
     this._highFpsTimer = 0;
     this._shadowFrame = 0;
@@ -299,6 +344,16 @@ export class GraphicsPipeline {
     this.postFxEnabled = !!enabled;
   }
 
+  setFilter(name) {
+    const valid = VISUAL_FILTERS[name] ? name : 'default';
+    this.filterName = valid;
+    try { localStorage.setItem('ironhearth_filter', valid); } catch {}
+    if (valid !== 'default' && !this.postFxEnabled) {
+      this.postFxEnabled = true;
+    }
+    return valid;
+  }
+
   setShadows(enabled) {
     this.shadowsEnabled = !!enabled;
     this._syncShadows();
@@ -387,10 +442,21 @@ export class GraphicsPipeline {
     const g = TERRAIN_GRADES[theme] || TERRAIN_GRADES.polar;
     const rate = Math.min(1, dt * 3.0);
 
-    // Weather-driven cool/warm exterior tinting (cool steel-blue in storms/cold, warm in heat/fire)
+    // Weather-driven cool/warm exterior tinting (cool steel-blue in storms/cold, warm in heat/fire, bright sunny in summer/clear)
     const wCur = weather ? weather.current : 'clear';
+    const isSummer = wCur === 'summer';
+    const isClear = wCur === 'clear';
+    const isBrightClear = isSummer || isClear;
+    const sunElev = Math.sin((dayFraction - 0.25) * Math.PI * 2);
+    const dayF = THREE.MathUtils.clamp((sunElev + 0.18) / 0.55, 0, 1);
+    const brightClearDay = !isInside && isBrightClear ? dayF : 0;
+
     let wtR = g.tint[0], wtG = g.tint[1], wtB = g.tint[2];
-    if (wCur === 'blizzard' || wCur === 'snow' || wCur === 'ice_storm' || wCur === 'hurricane' || wCur === 'rain' || wCur === 'thunderstorm' || wCur === 'monsoon_flood') {
+    if (isBrightClear && !isInside && dayF > 0.15) {
+      wtR = isSummer ? 1.03 : 1.01;
+      wtG = 1.01;
+      wtB = isSummer ? 0.99 : 1.02;
+    } else if (wCur === 'blizzard' || wCur === 'snow' || wCur === 'ice_storm' || wCur === 'hurricane' || wCur === 'rain' || wCur === 'thunderstorm' || wCur === 'monsoon_flood') {
       wtR *= 0.94; wtG *= 0.98; wtB *= 1.07;
     } else if (wCur === 'heatwave' || wCur === 'firestorm' || wCur === 'sandstorm' || wCur === 'haboob' || wCur === 'eruption') {
       wtR *= 1.08; wtG *= 0.99; wtB *= 0.88;
@@ -409,25 +475,31 @@ export class GraphicsPipeline {
     this._curInteriorWarmth += ((isInside ? 1 : 0) - this._curInteriorWarmth) * Math.min(1, dt * 4.0);
 
     // Night aurora & lights get a touch more bloom; bright polar snow & white interior surfaces stay crisp!
-    const sunElev = Math.sin((dayFraction - 0.25) * Math.PI * 2);
     const nightBoost = THREE.MathUtils.clamp(-sunElev * 1.4, 0, 1) * 0.03; // r13: no glowy night
     const flashBoost = Math.min(0.22, lightningFlash * 0.14 + muzzleIntensity * 0.03);
 
-    this.bloomPass.strength = this._curBloom + nightBoost + flashBoost;
-    const isBrightDaySnow = !isInside && theme === 'polar' && sunElev > 0.05;
-    this.bloomPass.threshold = isBrightDaySnow ? 2.2 : isInside ? 1.75 : sunElev < 0.05 ? 1.4 : 1.6;
+    const filt = VISUAL_FILTERS[this.filterName] || VISUAL_FILTERS.default;
 
-    // Update grade uniforms
+    // r26: suppress interior bloom so cabin ceiling lamps show crisp fittings & warm falloff, not white blobs
+    this.bloomPass.strength = (isInside
+      ? 0.035 + flashBoost * 0.4
+      : this._curBloom + nightBoost + flashBoost) + filt.bloomAdd;
+    const isBrightDaySnow = !isInside && theme === 'polar' && sunElev > 0.05 && !isBrightClear;
+    this.bloomPass.threshold = filt.bloomAdd > 0.12 ? 0.95 : (isInside ? 2.8 : isBrightDaySnow ? 2.2 : sunElev < 0.05 ? 1.4 : 1.6);
+
+    // Update grade uniforms (combining terrain grade + active visual shader filter pack!)
     const u = this.gradePass.uniforms;
-    u.uTint.value.copy(this._curTint);
-    u.uLift.value.copy(this._curLift);
-    u.uSaturation.value = this._curSat;
-    u.uContrast.value = this._curContrast;
-    u.uVignette.value = this._curVig + (isInside ? 0.11 : 0);
-    u.uGrain.value = this.quality === 'ultra' ? 0.018 : 0.022;
+    u.uTint.value.set(this._curTint.x * filt.tint[0], this._curTint.y * filt.tint[1], this._curTint.z * filt.tint[2]);
+    u.uLift.value.set(this._curLift.x + filt.lift[0], this._curLift.y + filt.lift[1], this._curLift.z + filt.lift[2]);
+    u.uSaturation.value = this._curSat * filt.sat;
+    u.uContrast.value = this._curContrast * filt.contrast;
+    u.uVignette.value = Math.min(0.75, this._curVig * (1.0 - 0.55 * brightClearDay) + (isInside ? 0.11 : 0) + filt.vigAdd);
+    u.uGrain.value = filt.grain;
+    u.uDof.value = filt.dof;
+    u.uSepia.value = filt.sepia;
     u.uTime.value = (u.uTime.value + dt) % 100.0;
     u.uInteriorWarmth.value = this._curInteriorWarmth;
-    u.uRainStreaks.value = !isInside && weather ? (weather.rainStreakIntensity || 0) : 0;
+    u.uRainStreaks.value = !isInside && weather && !isBrightClear ? (weather.rainStreakIntensity || 0) : 0;
     u.uFrostVignette.value = weather ? (weather.frostIntensity || 0) * (isInside ? 0.45 : 0.9) : 0;
     u.uHeatHaze.value = !isInside && weather ? (weather.heatIntensity || 0) : 0;
 
@@ -435,13 +507,16 @@ export class GraphicsPipeline {
     const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.medium;
     // r13 (owner): outside is dimmer overall and properly dark at night (the room-style reflection fill
     // used to stay at full strength all night)
-    const dayF = THREE.MathUtils.clamp((sunElev + 0.18) / 0.55, 0, 1);
-    const lampLvl = this.interiorLampLevel == null ? 1 : this.interiorLampLevel; // r14: lamps off = very dim cabin
-    const targetEnv = isInside ? preset.envIntensity * (0.16 + 0.2 * lampLvl) : preset.envIntensity * (0.38 + 0.32 * dayF);
+    const lampLvl = this.interiorLampLevel == null ? 1 : this.interiorLampLevel; // r26: low ambient fill indoors so daylight windows & warm lamps drive lighting
+    const targetEnv = isInside
+      ? preset.envIntensity * (0.006 + 0.032 * dayF + 0.042 * lampLvl)
+      : preset.envIntensity * (0.012 + (0.688 + 0.34 * brightClearDay) * Math.pow(dayF, 0.85));
     this.scene.environmentIntensity += (targetEnv - this.scene.environmentIntensity) * Math.min(1, dt * 4.0);
 
-    // Exposure adaptation (prevent polar snow overexposure, cozy dim interior so daylight windows read brighter)
-    const targetExp = isInside ? 0.42 : isBrightDaySnow ? 0.4 : 0.43; // r13 owner: dimmer outside, no night brightening
+    // Exposure adaptation (bright sunlit Summer/Clear daytime; cozy warm cabin interior; dark moody storms/night)
+    const baseOutExp = isBrightDaySnow ? 0.4 : 0.43;
+    const clearDayExp = isSummer ? 0.78 : 0.72;
+    const targetExp = isInside ? 0.39 : THREE.MathUtils.lerp(baseOutExp, clearDayExp, brightClearDay);
     this.renderer.toneMappingExposure += (targetExp - this.renderer.toneMappingExposure) * Math.min(1, dt * 3.0);
   }
 
