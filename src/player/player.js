@@ -1,6 +1,6 @@
-import { BODY_SCALE_X } from '../tank/dims.js?v=20261216200440';
+import { BODY_SCALE_X } from '../tank/dims.js?v=20261217133650';
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, HALL_HALF_X } from '../tank/interior.js?v=20261216200440';
+import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, HALL_HALF_X } from '../tank/interior.js?v=20261217133650';
 const floorY_ = (f) => (f === 2 ? ROOF_Y : f === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y);
 
 export const INSIDE_PLAYER_RADIUS = 0.22; // >= 2.75x camera.near (0.08) -> zero wall clipping on lower deck!

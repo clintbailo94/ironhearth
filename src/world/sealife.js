@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { SEA_LEVEL } from './ocean.js?v=20261216200440';
-import { makePuffSprite } from '../tank/tank.js?v=20261216200440';
+import { SEA_LEVEL } from './ocean.js?v=20261217133650';
+import { makePuffSprite } from '../tank/tank.js?v=20261217133650';
 
 // Rare animated marine wildlife for the sea-based Ironhearth catamaran.
 // Species: shark, whale, dolphins, manta, turtle.
 // Spawns rarely (every ~45–110s) so spotting a dorsal fin or breaching whale feels special.
 
-const CALM_SAFE_WEATHERS = new Set(['summer', 'clear']);
+const CALM_SAFE_WEATHERS = new Set(['summer', 'clear', 'sunrise', 'sunset']);
 const HOSTILE_OR_MONSTER_KINDS = new Set(['shark', 'megalodon', 'giant_squid', 'sea_serpent']);
 
 export class SeaLifeSystem {

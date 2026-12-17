@@ -3,7 +3,7 @@
 // The 3D route distance `s` is local to this play session; the journey keeps an `offset` so
 // D = s + offset is the true distance travelled since the start city (keeps 3D coordinates small).
 
-import { noise2D } from './noise.js?v=20261216200440';
+import { noise2D } from './noise.js?v=20261217133650';
 
 export const K = 111320; // map units per degree (x = lon*K, y = -lat*K)
 export const CLS = {

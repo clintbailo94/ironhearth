@@ -1,7 +1,7 @@
-import { BODY_SCALE_X } from './dims.js?v=20261216200440';
+import { BODY_SCALE_X } from './dims.js?v=20261217133650';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261216200440';
-import { SEA_LEVEL } from '../world/ocean.js?v=20261216200440';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261217133650';
+import { SEA_LEVEL } from '../world/ocean.js?v=20261217133650';
 
 export const BOAT_TYPES = ['catamaran', 'trawler'];
 export const BOAT_LABELS = {
@@ -463,7 +463,11 @@ export class HouseTank {
     add(new THREE.BoxGeometry(0.12, 0.56, 1.45), cabinMat, 1.64, 4.92, -0.82);
     add(new THREE.BoxGeometry(3.36, 0.05, 0.16), stripeMat, 0, 5.20, -1.52, 0, 0, 0, false);
     // Sleek low tinted yacht windscreen ahead of the helm (open sky above!)
-    const flyGlass = new THREE.MeshPhysicalMaterial({ color: 0x0e2236, transparent: true, opacity: 0.42, roughness: 0.08, clearcoat: 1.0, side: THREE.DoubleSide });
+    const flyGlass = new THREE.MeshPhysicalMaterial({
+      color: 0xa8d0e6, transparent: true, opacity: 0.32, roughness: 0.05, metalness: 0.05,
+      clearcoat: 1.0, clearcoatRoughness: 0.03, reflectivity: 0.92, envMapIntensity: 1.6,
+      side: THREE.DoubleSide, depthWrite: false,
+    });
     add(new THREE.BoxGeometry(3.20, 0.52, 0.04), flyGlass, 0, 5.46, -1.46, -0.32, 0, 0, false);
     add(new THREE.BoxGeometry(0.04, 0.48, 1.15), flyGlass, -1.60, 5.44, -0.92, 0, 0, 0, false);
     add(new THREE.BoxGeometry(0.04, 0.48, 1.15), flyGlass, 1.60, 5.44, -0.92, 0, 0, 0, false);

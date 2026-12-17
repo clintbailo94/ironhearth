@@ -1,7 +1,7 @@
-import { BODY_SCALE_X } from './dims.js?v=20261216200440';
+import { BODY_SCALE_X } from './dims.js?v=20261217133650';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261216200440';
-import { makePuffSprite } from './tank.js?v=20261216200440';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261217133650';
+import { makePuffSprite } from './tank.js?v=20261217133650';
 
 const CROP_NAMES = ['Fresh Herbs & Greens', 'Cherry Tomatoes & Basil'];
 export const LOWER_FLOOR_Y = 0.65; // Level 0: Below Deck (Master Bedroom, Storage & Provisions, En-Suite Wet Room)
@@ -288,11 +288,18 @@ export class TankInterior {
       chrome: new THREE.MeshStandardMaterial({ color: 0xd6dfe8, roughness: 0.22, metalness: 0.88 }),
       darkMetal: new THREE.MeshStandardMaterial({ color: 0x26303c, roughness: 0.48, metalness: 0.62 }),
       counterStone: new THREE.MeshStandardMaterial({ color: 0xeee9e0, roughness: 0.34, metalness: 0.04 }),
-      glassPane: new THREE.MeshPhysicalMaterial({ color: 0xcbe4f0, transparent: true, opacity: 0.28, roughness: 0.08, side: THREE.DoubleSide }),
+      // r28 (owner #4): clearly visible slightly-opaque glass on every pane/window - subtle blue-white
+      // sheen with clearcoat reflection, visible from both inside and outside.
+      glassPane: new THREE.MeshPhysicalMaterial({
+        color: 0xd6ecf8, transparent: true, opacity: 0.30, roughness: 0.05, metalness: 0.0,
+        clearcoat: 1.0, clearcoatRoughness: 0.04, reflectivity: 0.9, envMapIntensity: 1.6,
+        side: THREE.DoubleSide, depthWrite: false,
+      }),
       blackVoid: new THREE.MeshBasicMaterial({ color: 0x05070a, side: THREE.DoubleSide }),
       windowTint: new THREE.MeshPhysicalMaterial({
-        color: 0x2e5870, transparent: true, opacity: 0.24, roughness: 0.06, metalness: 0.08,
-        clearcoat: 1.0, clearcoatRoughness: 0.04, reflectivity: 0.9, envMapIntensity: 1.4, side: THREE.FrontSide, depthWrite: false,
+        color: 0xa6d2e8, transparent: true, opacity: 0.30, roughness: 0.05, metalness: 0.06,
+        clearcoat: 1.0, clearcoatRoughness: 0.03, reflectivity: 1.0, envMapIntensity: 2.0,
+        specularIntensity: 1.0, side: THREE.DoubleSide, depthWrite: false,
       }),
       warmBulb: new THREE.MeshStandardMaterial({ color: 0xffd796, emissive: 0xffb347, emissiveIntensity: 0.65, roughness: 0.45 }),
     };
@@ -825,10 +832,14 @@ export class TankInterior {
     latch.position.set(radius + 0.028, 0, -0.065 * outNormalDir);
     grp.add(latch);
 
-    // Circular glass pane (subtle reflection inside, glossy tint outside)
+    // Circular glass pane (r28 owner #4: clearly visible slightly opaque glass from both sides)
     const innerGlass = new THREE.Mesh(
       new THREE.CircleGeometry(radius - 0.008, 24),
-      new THREE.MeshPhysicalMaterial({ color: 0xcbe4f0, transparent: true, opacity: 0.16, roughness: 0.06, metalness: 0.05, side: THREE.DoubleSide })
+      new THREE.MeshPhysicalMaterial({
+        color: 0xcfe8f6, transparent: true, opacity: 0.30, roughness: 0.05, metalness: 0.04,
+        clearcoat: 1.0, clearcoatRoughness: 0.03, reflectivity: 0.95, envMapIntensity: 1.6,
+        side: THREE.DoubleSide, depthWrite: false,
+      })
     );
     innerGlass.position.z = -0.01 * outNormalDir;
     grp.add(innerGlass);
@@ -1888,7 +1899,7 @@ export class TankInterior {
     this._addInteractable(
       'saloon_tv',
       'saloon_tv',
-      () => (this.tvOn ? 'E: Saloon TV — Next Track / Stop' : 'E: Turn On Saloon TV (Music & Film)'),
+      () => (this.tvOn ? 'E: Turn OFF Saloon TV' : 'E: Turn On Saloon TV (Music & Film)'),
       cx, Y + 1.04, cz - 0.35, 2.2
     );
 
@@ -2015,7 +2026,7 @@ export class TankInterior {
     this.group.add(drAnt);
     this._addInteractable(
       'deck_radio', 'deck_radio',
-      () => (this.deckRadioOn ? 'E: Deck Radio — Next Track / Stop' : 'E: Play Deck Radio Music'),
+      () => (this.deckRadioOn ? 'E: Turn OFF Deck Radio' : 'E: Play Deck Radio Music'),
       rx, Y + 1.08, rz + 0.20, 1.9
     );
 
@@ -2566,7 +2577,10 @@ export class TankInterior {
   }
   toggleBBQ() { this.bbqLit = !this.bbqLit; if (this.bbqGlowMesh) this.bbqGlowMesh.visible = this.bbqLit; return this.bbqLit; }
   toggleCabRadio() {
-    this.cabRadioOn = !this.cabRadioOn;
+    return this.setCabRadioOn(!this.cabRadioOn);
+  }
+  setCabRadioOn(on) {
+    this.cabRadioOn = !!on;
     if (this.cabRadioDialMat) this.cabRadioDialMat.color.setHex(this.cabRadioOn ? 0xffc86b : 0x3a2e1a);
     return this.cabRadioOn;
   }

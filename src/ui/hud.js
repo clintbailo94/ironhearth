@@ -218,6 +218,10 @@ export class GameHUD {
     if (musicOnEl) musicOnEl.addEventListener('change', (e) => this.cb.onSettingChange('musicOn', e.target.checked));
     const volM = document.getElementById('set-vol-music');
     if (volM) volM.addEventListener('input', (e) => this.cb.onSettingChange('volMusic', Number(e.target.value)));
+    const volTv = document.getElementById('set-vol-tv');
+    if (volTv) volTv.addEventListener('input', (e) => this.cb.onSettingChange('volTv', Number(e.target.value)));
+    const volRadio = document.getElementById('set-vol-radio');
+    if (volRadio) volRadio.addEventListener('input', (e) => this.cb.onSettingChange('volRadio', Number(e.target.value)));
     const mufEl = document.getElementById('set-muffle');
     const mufVal = document.getElementById('set-muffle-val');
     if (mufEl) {
@@ -530,6 +534,13 @@ export class GameHUD {
   setSpeedBadge(speedMult) {
     document.getElementById('btn-speed').textContent = `${speedMult}×`;
     document.getElementById('set-speed').value = String(speedMult);
+  }
+
+  syncAudioVolumes(tvVol, radioVol) {
+    const tvEl = document.getElementById('set-vol-tv');
+    const rdEl = document.getElementById('set-vol-radio');
+    if (tvEl && tvVol != null) tvEl.value = String(tvVol);
+    if (rdEl && radioVol != null) rdEl.value = String(radioVol);
   }
 
   syncGraphicsControls(quality, postFx, shadows, renderScale, adaptiveRes = true, filterName = null, musicOn = null, musicVol = null) {

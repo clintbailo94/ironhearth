@@ -1,6 +1,6 @@
-import { BODY_SCALE_X } from '../tank/dims.js?v=20261216200440';
+import { BODY_SCALE_X } from '../tank/dims.js?v=20261217133650';
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES } from '../tank/interior.js?v=20261216200440';
+import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES } from '../tank/interior.js?v=20261217133650';
 
 export class DogCompanion {
   constructor(tankGroup, scene, route, sound, textures = null) {

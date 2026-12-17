@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { hash2 } from './noise.js?v=20261216200440';
+import { hash2 } from './noise.js?v=20261217133650';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const THEMES = [
@@ -1478,8 +1478,14 @@ export class WorldSystem {
     this.skyGroup.position.set(tankPos.x, tankPos.y, tankPos.z);
 
     const sunAngle = (dayFraction - 0.25) * Math.PI * 2;
-    const sunElev = Math.sin(sunAngle);
+    const wCurType = weather && weather.current;
+    const isSunrise = wCurType === 'sunrise';
+    const isSunset = wCurType === 'sunset';
+    const isGolden = isSunrise || isSunset;
+    let sunElev = Math.sin(sunAngle);
     const sunHoriz = Math.cos(sunAngle);
+    // r28 (owner #2): Sunrise / Sunset keep the sun low on the horizon for golden-hour lighting
+    if (isGolden) sunElev = isSunrise ? 0.17 : 0.12;
 
     const skyRadius = 175;
     this.sunMesh.position.set(sunHoriz * skyRadius, sunElev * skyRadius, -70);
@@ -1492,27 +1498,41 @@ export class WorldSystem {
     this.moonMesh.position.set(-sunHoriz * skyRadius, -sunElev * skyRadius, -70);
     this.moonMesh.visible = sunElev < 0.15;
 
-    const dayFactor = THREE.MathUtils.clamp((sunElev + 0.18) / 0.55, 0, 1);
+    let dayFactor = THREE.MathUtils.clamp((sunElev + 0.18) / 0.55, 0, 1);
+    if (isGolden) dayFactor = Math.max(dayFactor, 0.98);
     const duskFactor = Math.max(0, 1 - Math.abs(sunElev) * 4.5);
 
     const pal = THEME_PALETTES[this.activeTheme] || THEME_PALETTES.polar;
     const isSummer = weather && weather.current === 'summer';
     const isClear = weather && weather.current === 'clear';
     const isBrightClear = isSummer || isClear;
+    const isBrightOpen = isBrightClear || isGolden;
     const nightDark = Math.pow(dayFactor, 0.85);
-    const pitchSky = this._tmpColor4.setHex(isBrightClear ? 0x020714 : 0x010205);
+    const pitchSky = this._tmpColor4.setHex(isBrightOpen ? 0x020714 : 0x010205);
     const daySkyCol = isBrightClear
       ? this._tmpColor3.setHex(isSummer ? 0x1266cc : 0x1e72d0)
+      : isGolden
+      ? this._tmpColor3.setHex(isSunrise ? 0x7fb9e8 : 0x5f6fb8)
       : pal.skyDay;
     const skyColor = this._tmpColor1.lerpColors(pitchSky, daySkyCol, nightDark);
-    skyColor.lerp(pal.skyDusk, duskFactor * (isBrightClear ? 0.36 : 0.48));
+    if (isGolden) {
+      skyColor.lerp(this._tmpColor3.setHex(isSunrise ? 0xffbe8f : 0xff8c5a), 0.22);
+    } else {
+      skyColor.lerp(pal.skyDusk, duskFactor * (isBrightClear ? 0.36 : 0.48));
+    }
 
-    const pitchFog = this._tmpColor3.setHex(isBrightClear ? 0x040d1e : 0x010306);
+    const pitchFog = this._tmpColor3.setHex(isBrightOpen ? 0x040d1e : 0x010306);
     const dayFogCol = isBrightClear
       ? new THREE.Color(isSummer ? 0x7ecdf7 : 0x90d2f5)
+      : isGolden
+      ? new THREE.Color(isSunrise ? 0xffcf9e : 0xff9f6d)
       : pal.fogDay;
     const fogColor = this._tmpColor2.lerpColors(pitchFog, dayFogCol, nightDark);
-    fogColor.lerp(pal.skyDusk, duskFactor * (isBrightClear ? 0.30 : 0.38));
+    if (isGolden) {
+      fogColor.lerp(this._tmpColor3.setHex(isSunrise ? 0xffc08c : 0xff8f5c), 0.25);
+    } else {
+      fogColor.lerp(pal.skyDusk, duskFactor * (isBrightClear ? 0.30 : 0.38));
+    }
 
     // Weather-specific atmospheric tinting (supports Hurricane Eye, Aftermath sunset, Cat 4-5 darkness)
     const wProf = weather.getProfile();
@@ -1532,12 +1552,20 @@ export class WorldSystem {
     // Update sky shader dome uniforms
     const activeSunCol = isBrightClear
       ? this._tmpColor3.setHex(isSummer ? 0xfff5d6 : 0xfff8ea)
+      : isGolden
+      ? this._tmpColor3.setHex(isSunrise ? 0xffdfb8 : 0xffb27a)
       : pal.sunColor;
     if (this.skyUniforms) {
       const zenith = isBrightClear
         ? this._tmpColor4.lerpColors(
             new THREE.Color(0x020612),
             new THREE.Color(isSummer ? 0x0b4eb0 : 0x145cb8),
+            nightDark
+          )
+        : isGolden
+        ? this._tmpColor4.lerpColors(
+            new THREE.Color(0x0a1020),
+            new THREE.Color(isSunrise ? 0x5a97d2 : 0x46519c),
             nightDark
           )
         : this._tmpColor4.copy(skyColor).multiplyScalar(0.62 + dayFactor * 0.22);
@@ -1547,14 +1575,18 @@ export class WorldSystem {
       this.skyUniforms.uSunDir.value.copy(this.sunMesh.position).normalize();
       this.skyUniforms.uSunStrength.value = isBrightClear
         ? THREE.MathUtils.clamp(dayFactor * (isSummer ? 1.45 : 1.28), 0.0, 1.55)
+        : isGolden
+        ? THREE.MathUtils.clamp(dayFactor * 1.15, 0.0, 1.4)
         : THREE.MathUtils.clamp(dayFactor * (skyParams.sunMult || 1.0), 0.05, 1.4);
     }
     if (this.sunGlare) {
       this.sunGlare.material.color.copy(activeSunCol);
       this.sunGlare.material.opacity = isBrightClear
         ? THREE.MathUtils.clamp(dayFactor * (isSummer ? 0.78 : 0.65), 0, 0.85)
+        : isGolden
+        ? THREE.MathUtils.clamp(dayFactor * 0.60, 0, 0.75)
         : THREE.MathUtils.clamp(dayFactor * (skyParams.sunMult || 1.0) * 0.42, 0, 0.55);
-      this.sunGlare.scale.setScalar(isBrightClear ? (isSummer ? 58 : 50) : 46);
+      this.sunGlare.scale.setScalar(isBrightClear ? (isSummer ? 58 : 50) : isGolden ? 62 : 46);
     }
     // Animate layered cloud decks + lightning-lit clouds!
     if (this.cloudLayers) {
@@ -1574,8 +1606,8 @@ export class WorldSystem {
     this.fog.color.copy(fogColor);
     // r13: a minimum haze hides the nearer edge of the (shorter) generated world;
     // r27d: in Summer / Clear, push light fog far away so the sky and ocean stay crisp and clear!
-    if (isBrightClear) {
-      this.fog.density = (isSummer ? 0.0014 : 0.0020) * (0.85 + (1 - dayFactor) * 0.25);
+    if (isBrightOpen) {
+      this.fog.density = (isSummer ? 0.0014 : isGolden ? 0.0017 : 0.0020) * (0.85 + (1 - dayFactor) * 0.25);
     } else {
       this.fog.density = Math.max(0.009, (skyParams.fogDensity || wProf.fogDensity) * (0.85 + (1 - dayFactor) * 0.25));
     }
@@ -1592,26 +1624,51 @@ export class WorldSystem {
     // Outside at night: realistically near pitch-black; day remains bright & warm in Summer/Clear.
     const sunMult = skyParams.sunMult || 1.0;
     if (this.isInside) {
+      // r28 (owner #1/#2): In Clear / Summer / Sunrise / Sunset daytime the cabin is flooded with
+      // strong natural daylight (matching outside) instead of the dim r25 cabin look.
+      const bClear = isBrightOpen ? dayFactor : 0;
       if (this.isBelowDeck) {
-        // Below deck: only faint directional daylight through round portholes, very low flat ambient
-        this.sun.intensity = dayFactor * 0.05 * sunMult + flash * 0.30;
-        this.ambient.intensity = 0.006 + dayFactor * 0.028 + flash * 0.12;
+        if (bClear > 0.01) {
+          this.sun.intensity = dayFactor * 0.55 * sunMult + flash * 0.30;
+          this.ambient.intensity = 0.02 + bClear * 0.30 + flash * 0.12;
+        } else {
+          // Other weathers / night: faint directional daylight through round portholes, very low flat ambient
+          this.sun.intensity = dayFactor * 0.05 * sunMult + flash * 0.30;
+          this.ambient.intensity = 0.006 + dayFactor * 0.028 + flash * 0.12;
+        }
       } else {
-        // Main deck saloon: directional sunlight through framed windows, low flat ambient so corners stay cozy
-        this.sun.intensity = dayFactor * (isBrightClear ? 0.34 : 0.24) * sunMult + flash * 0.55;
-        this.ambient.intensity = 0.010 + dayFactor * (isBrightClear ? 0.095 : 0.068) + flash * 0.18;
+        if (bClear > 0.01) {
+          this.sun.intensity = dayFactor * (isGolden ? 1.0 : 0.95) * sunMult + flash * 0.55;
+          this.ambient.intensity = 0.02 + bClear * 0.38 + flash * 0.18;
+        } else {
+          // Main deck saloon: directional sunlight through framed windows, low flat ambient so corners stay cozy
+          this.sun.intensity = dayFactor * 0.24 * sunMult + flash * 0.55;
+          this.ambient.intensity = 0.010 + dayFactor * 0.068 + flash * 0.18;
+        }
       }
-    } else if (isBrightClear) {
-      this.sun.intensity = (0.025 + nightDark * (isSummer ? 2.15 : 1.92)) + flash * 2.8;
-      this.ambient.intensity = 0.020 + nightDark * (isSummer ? 0.88 : 0.78) + flash * 0.75;
+    } else if (isBrightOpen) {
+      let sunI = 0.025 + nightDark * (isSummer ? 2.15 : isClear ? 1.92 : isSunrise ? 1.85 : 1.75) + flash * 2.8;
+      let ambI = 0.020 + nightDark * (isSummer ? 0.88 : isClear ? 0.78 : 0.72) + flash * 0.75;
+      // r28 (owner #5): tone down the very bright/glowy open-air bridge in bright weather
+      if (this.isOnBridge && dayFactor > 0.08) {
+        sunI *= 0.42;
+        ambI *= 0.40;
+      }
+      this.sun.intensity = sunI;
+      this.ambient.intensity = ambI;
     } else {
       this.sun.intensity = (0.025 + nightDark * 1.455) * sunMult + flash * 2.8;
       this.ambient.intensity = 0.020 + nightDark * 0.68 + flash * 0.75;
     }
-    this.ambient.color.copy(isBrightClear && dayFactor > 0.15 ? this._tmpColor3.setHex(0xbde6ff) : skyColor);
-    this.ambient.groundColor.setHex(isBrightClear ? (isSummer ? 0x2b8da0 : 0x267494) : (pal.groundHemi || 0x34495e));
-    if (!this.isInside && nightDark < 0.5) {
-      this.ambient.groundColor.multiplyScalar(0.06 + nightDark * 1.88);
+    if (isGolden) {
+      this.ambient.color.setHex(isSunrise ? 0xffe2c4 : 0xffc79e);
+      this.ambient.groundColor.setHex(isSunrise ? 0x2f7388 : 0x35597a);
+    } else {
+      this.ambient.color.copy(isBrightClear && dayFactor > 0.15 ? this._tmpColor3.setHex(0xbde6ff) : skyColor);
+      this.ambient.groundColor.setHex(isBrightClear ? (isSummer ? 0x2b8da0 : 0x267494) : (pal.groundHemi || 0x34495e));
+      if (!this.isInside && nightDark < 0.5) {
+        this.ambient.groundColor.multiplyScalar(0.06 + nightDark * 1.88);
+      }
     }
 
     // Stars & Polar Aurora Borealis at night (crisp starry sky on clear/summer nights!)

@@ -1,28 +1,29 @@
 import * as THREE from 'three';
-import { createTextureLibrary } from './textures.js?v=20261216200440';
-import { GraphicsPipeline } from './graphics/pipeline.js?v=20261216200440';
-import { SoundEngine } from './audio/sound.js?v=20261216200440';
-import { MusicPlayer } from './audio/music.js?v=20261216200440';
-import { Route } from './world/route.js?v=20261216200440';
-import { WorldSystem } from './world/world.js?v=20261216200440';
-import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js?v=20261216200440';
-import { POIManager } from './world/poi.js?v=20261216200440';
-import { HouseTank } from './tank/tank.js?v=20261216200440';
-import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js?v=20261216200440';
-import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js?v=20261216200440';
-import { BODY_SCALE_X } from './tank/dims.js?v=20261216200440';
-import { DogCompanion } from './dog/dog.js?v=20261216200440';
-import { createInitialGameState, SurvivalSystem } from './systems/needs.js?v=20261216200440';
-import { EventSystem } from './systems/events.js?v=20261216200440';
-import { ZombieSystem } from './zombies/zombies.js?v=20261216200440';
-import { GameHUD } from './ui/hud.js?v=20261216200440';
-import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js?v=20261216200440';
-import { CloudSave } from './save/cloud.js?v=20261216200440';
-import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js?v=20261216200440';
-import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js?v=20261216200440';
-import { Ocean, SEA_STATES } from './world/ocean.js?v=20261216200440';
-import { SeaLifeSystem } from './world/sealife.js?v=20261216200440';
-import { WorldPanel } from './ui/worldpanel.js?v=20261216200440';
+import { createTextureLibrary } from './textures.js?v=20261217133650';
+import { GraphicsPipeline } from './graphics/pipeline.js?v=20261217133650';
+import { SoundEngine } from './audio/sound.js?v=20261217133650';
+import { MusicPlayer } from './audio/music.js?v=20261217133650';
+import { Route } from './world/route.js?v=20261217133650';
+import { WorldSystem } from './world/world.js?v=20261217133650';
+import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js?v=20261217133650';
+import { POIManager } from './world/poi.js?v=20261217133650';
+import { HouseTank } from './tank/tank.js?v=20261217133650';
+import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js?v=20261217133650';
+import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js?v=20261217133650';
+import { BODY_SCALE_X } from './tank/dims.js?v=20261217133650';
+import { DogCompanion } from './dog/dog.js?v=20261217133650';
+import { createInitialGameState, SurvivalSystem } from './systems/needs.js?v=20261217133650';
+import { EventSystem } from './systems/events.js?v=20261217133650';
+import { ZombieSystem } from './zombies/zombies.js?v=20261217133650';
+import { GameHUD } from './ui/hud.js?v=20261217133650';
+import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js?v=20261217133650';
+import { CloudSave } from './save/cloud.js?v=20261217133650';
+import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js?v=20261217133650';
+import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js?v=20261217133650';
+import { Ocean, SEA_STATES } from './world/ocean.js?v=20261217133650';
+import { SeaLifeSystem } from './world/sealife.js?v=20261217133650';
+import { DistantIslands } from './world/islands.js?v=20261217133650';
+import { WorldPanel } from './ui/worldpanel.js?v=20261217133650';
 
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -124,7 +125,7 @@ const _ocLampB = new THREE.Vector3();
 const _ocFwd = new THREE.Vector3();
 const _ocSun = new THREE.Vector3();
 const _invTankMat = new THREE.Matrix4();
-const OCEAN_STORM = { summer: 0.14, clear: 0.34, heatwave: 0.24, hurricane: 2.4, tornado: 1.9, tornado_outbreak: 1.9, derecho: 1.8, thunderstorm: 1.35, monsoon_flood: 1.45, blizzard: 1.15, ice_storm: 1.1, rain: 0.85, acid_rain: 0.85, snow: 0.75, fog: 0.55 };
+const OCEAN_STORM = { summer: 0.14, clear: 0.34, sunrise: 0.22, sunset: 0.26, heatwave: 0.24, hurricane: 2.4, tornado: 1.9, tornado_outbreak: 1.9, derecho: 1.8, thunderstorm: 1.35, monsoon_flood: 1.45, blizzard: 1.15, ice_storm: 1.1, rain: 0.85, acid_rain: 0.85, snow: 0.75, fog: 0.55 };
 function updateOcean(dt, instant = false) {
   ocean.setVisible(true); // 100% sea-based catamaran engine: ocean is always active!
   const tp = tank.group.position;
@@ -144,12 +145,14 @@ function updateOcean(dt, instant = false) {
   const baseStorm = ssPreset && ssPreset.amp !== null ? ssPreset.amp : (OCEAN_STORM[weather.current] ?? 0.55);
   const isSummer = weather.current === 'summer';
   const isClear = weather.current === 'clear';
+  const isGolden = weather.current === 'sunrise' || weather.current === 'sunset';
   const isBrightClear = isSummer || isClear;
-  const clearSkyTarget = isBrightClear ? 1.0 : 0.0;
+  const isBrightOpen = isBrightClear || isGolden;
+  const clearSkyTarget = isBrightOpen ? 1.0 : 0.0;
   ocean.update(dt, {
     storm: baseStorm + (ssKey === 'auto' ? (weather.gustStrength || 0) * 0.15 : 0),
     instant,
-    gain: isBrightClear
+    gain: isBrightOpen
       ? THREE.MathUtils.lerp(0.62 / Math.max(0.3, renderer.toneMappingExposure), 1.08, day)
       : 0.62 / Math.max(0.3, renderer.toneMappingExposure),
     night: 1 - day,
@@ -160,7 +163,7 @@ function updateOcean(dt, instant = false) {
     skyHoriz: world.skyUniforms ? world.skyUniforms.uHorizonColor.value : null,
     sunCol: world.skyUniforms ? world.skyUniforms.uSunColor.value : null,
     sunDir: _ocSun,
-    sunStrength: day > 0.15 ? (isBrightClear ? (isSummer ? 1.45 : 1.25) : baseStorm < 0.7 ? 0.9 : 0.35) : 0.22,
+    sunStrength: day > 0.15 ? (isBrightOpen ? (isSummer ? 1.45 : isClear ? 1.25 : 1.15) : baseStorm < 0.7 ? 0.9 : 0.35) : 0.22,
     flash: weather.lightningFlash || 0,
     fogColor: world.fog.color,
     fogDensity: world.fog.density,
@@ -200,7 +203,70 @@ player.wander.onNewTarget = (spot) => {
 };
 let zombies = new ZombieSystem(scene, route, sound);
 let seaLife = new SeaLifeSystem(scene, ocean, addLog);
+const islands = new DistantIslands(scene, ocean, addLog);
 window.__seaLife = seaLife;
+window.__islands = islands;
+
+// r28 (owner #7): 3D local positions of the audio media sources (attached to tank.group)
+const MEDIA_LOCAL_POS = {
+  tv: new THREE.Vector3(1.48, UPPER_FLOOR_Y + 1.08, 1.70),
+  radio: new THREE.Vector3(-1.32, UPPER_FLOOR_Y + 1.08, 2.02),
+  bridge: new THREE.Vector3(0.88, ROOF_Y + 1.04, -1.04),
+};
+const _musicListenerPos = new THREE.Vector3();
+const _musicSourcePos = new THREE.Vector3();
+let mediaBarEl = null;
+let mediaBarLabel = null;
+function updateMediaBar() {
+  if (!mediaBarEl) {
+    mediaBarEl = document.getElementById('media-bar');
+    mediaBarLabel = document.getElementById('media-bar-label');
+  }
+  if (!mediaBarEl) return;
+  const dbg = music.getDebugState();
+  const active = dbg.mediaPlaying || (dbg.bgmEnabled && !dbg.bgmPaused);
+  mediaBarEl.classList.toggle('hidden', !active);
+  if (!active) return;
+  if (mediaBarLabel) {
+    if (dbg.mediaPlaying) {
+      const label = dbg.mediaSource === 'tv' ? 'TV' : dbg.mediaSource === 'bridge' ? 'Bridge Radio' : 'Deck Radio';
+      const volPct = Math.round(dbg.mediaVolume * 100);
+      mediaBarLabel.textContent = `♪ ${label}: ${dbg.trackTitle} · ${volPct}%`;
+    } else {
+      mediaBarLabel.textContent = `♪ Background: ${dbg.trackTitle}`;
+    }
+  }
+}
+function syncInteriorMediaVisuals(res) {
+  if (!res) return;
+  if (res.source === 'tv') {
+    if (res.playing && res.action === 'next') interior.tvSceneIndex = (interior.tvSceneIndex + 1) % 4;
+    if (res.playing) interior.tvTrackTitle = res.title;
+    interior.setTvOn(!!res.playing);
+    if (res.playing) {
+      // Switching TV on turns the deck/bridge radios off
+      interior.setDeckRadioOn(false);
+      interior.setCabRadioOn(false);
+    }
+  } else if (res.source === 'radio') {
+    interior.setDeckRadioOn(!!res.playing);
+    if (res.playing) {
+      interior.setTvOn(false);
+      interior.setCabRadioOn(false);
+    }
+  } else if (res.source === 'bridge') {
+    interior.setCabRadioOn(!!res.playing);
+    if (res.playing) {
+      interior.setTvOn(false);
+      interior.setDeckRadioOn(false);
+    }
+  }
+}
+function clearAllMediaVisuals() {
+  interior.setTvOn(false);
+  interior.setDeckRadioOn(false);
+  interior.setCabRadioOn(false);
+}
 
 // Runtime flags
 let phase = 'setup'; // 'setup' | 'playing' | 'paused' | 'gameover'
@@ -339,6 +405,7 @@ function applyNewConfig(cfg, savedPayload = null) {
   poiManager.reset(tank.s);
   zombies.reset();
   seaLife.reset();
+  islands.reset();
 
   // Reset player
   player.mode = 'inside';
@@ -485,24 +552,20 @@ function handleInteract() {
   }
   if (it.type === 'deck_radio') {
     music.onUserGesture();
-    const res = music.cycleMedia('radio');
-    interior.setDeckRadioOn(res.playing);
-    if (res.playing) interior.setTvOn(false);
+    const res = music.toggleMedia('radio');
+    syncInteriorMediaVisuals(res);
     sound.playUI();
     addLog(res.playing ? `Deck Radio playing: ${res.title}` : 'Deck Radio switched OFF.', 'info');
+    updateMediaBar();
     return;
   }
   if (it.type === 'saloon_tv') {
     music.onUserGesture();
-    const res = music.cycleMedia('tv');
-    if (res.playing) {
-      if (res.action === 'next') interior.tvSceneIndex = (interior.tvSceneIndex + 1) % 4;
-      interior.tvTrackTitle = res.title;
-      interior.setDeckRadioOn(false);
-    }
-    interior.setTvOn(res.playing);
+    const res = music.toggleMedia('tv');
+    syncInteriorMediaVisuals(res);
     sound.playUI();
     addLog(res.playing ? `Saloon TV ON — ${res.title}` : 'Saloon TV switched OFF.', 'info');
+    updateMediaBar();
     return;
   }
   if (it.type === 'curtain') {
@@ -682,9 +745,12 @@ function handleInteract() {
     return;
   }
   if (it.type === 'cab_radio') {
-    const on = interior.toggleCabRadio();
+    music.onUserGesture();
+    const res = music.toggleMedia('bridge');
+    syncInteriorMediaVisuals(res);
     sound.playUI();
-    addLog(on ? 'Vintage dashboard radio switched ON.' : 'Vintage dashboard radio switched OFF.', 'info');
+    addLog(res.playing ? `Vintage bridge radio playing: ${res.title}` : 'Vintage bridge radio switched OFF.', 'info');
+    updateMediaBar();
     return;
   }
   if (it.type === 'read_book') {
@@ -920,8 +986,13 @@ const hud = new GameHUD({
       sound.setCategoryVolume('effects', val);
     } else if (key === 'musicOn') {
       music.setBgmEnabled(val);
+      updateMediaBar();
     } else if (key === 'volMusic') {
       music.setBgmVolume(val);
+    } else if (key === 'volTv') {
+      music.setTvVolume(val);
+    } else if (key === 'volRadio') {
+      music.setRadioVolume(val);
     } else if (key === 'muffle') {
       sound.setMuffleIntensity(val);
     } else if (key === 'speed') {
@@ -981,6 +1052,21 @@ mapUI = new EarthMapUI({
 });
 hud.showSetup(hasSavedGame());
 hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shadowsEnabled, pipeline.renderScale, pipeline.adaptiveResEnabled, pipeline.filterName, music.bgmEnabled, music.bgmVolume);
+hud.syncAudioVolumes(music.tvVolume, music.radioVolume);
+// r28 (owner #6): on-screen media bar buttons - Next track & Stop all audio
+document.getElementById('media-next')?.addEventListener('click', () => {
+  music.onUserGesture();
+  const res = music.nextMedia();
+  if (res.playing) syncInteriorMediaVisuals(res);
+  updateMediaBar();
+});
+document.getElementById('media-stop')?.addEventListener('click', () => {
+  music.stopAllAudio();
+  clearAllMediaVisuals();
+  hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shadowsEnabled, pipeline.renderScale, pipeline.adaptiveResEnabled, pipeline.filterName, music.bgmEnabled, music.bgmVolume);
+  updateMediaBar();
+});
+setInterval(updateMediaBar, 400);
 
 // ---- r12: Google sign-in + cloud save ----
 let cloudPushAccum = 0;
@@ -1076,6 +1162,7 @@ function relocateTo(cityId) {
   poiManager.reset(tank.s);
   zombies.reset();
   seaLife.reset();
+  islands.reset();
   lastAfloat = null;
   earthTempTimer = 0;
   weather.syncSnowForTheme(theme);
@@ -1386,6 +1473,10 @@ window.__IRONHEARTH__ = {
   _pipeline: () => pipeline,
   _music: () => music,
   _seaLife: () => seaLife,
+  _islands: () => islands,
+  _world: () => world,
+  _mediaLocalPos: () => MEDIA_LOCAL_POS,
+  updateMediaBar: () => updateMediaBar(),
   setFilter: (name) => {
     const f = pipeline.setFilter(name);
     hud.syncGraphicsControls(pipeline.quality, pipeline.postFxEnabled, pipeline.shadowsEnabled, pipeline.renderScale, pipeline.adaptiveResEnabled, f, music.bgmEnabled, music.bgmVolume);
@@ -1670,6 +1761,7 @@ function animate(now) {
       weather.setInsideMode(false);
       tank.setInsideMode(false);
       interior.setInsideMode(false);
+      world.isOnBridge = false;
       if (interior.setLowerDeckVisible) interior.setLowerDeckVisible(false);
       if (tank.setExteriorSeal) tank.setExteriorSeal(true);
     }
@@ -1733,10 +1825,11 @@ function animate(now) {
       lastAfloat = true;
     }
     tank.update(simDt, world.activeTheme, weather, state.dayFraction);
+    world.isOnBridge = player.mode === 'inside' && player.floorLevel === 2 && !player.chaseView;
     world.update(simDt, tank.group.position, tank.s, state.dayFraction, weather, false);
     updateOcean(simDt);
     seaLife.update(simDt, tank.group.position, _ocFwd, player, state, weather);
-    music.update(rawDt);
+    islands.update(simDt, tank.group.position, _ocFwd, weather, state.dayFraction);
     state.activeTerrain = world.activeTheme;
     const t1 = performance.now();
     tank.group.updateMatrixWorld();
@@ -1807,6 +1900,16 @@ function animate(now) {
     const t3 = performance.now();
 
     player.update(rawDt, world.activeTheme, statusOpen || helpOpen, weather);
+    // r28 (owner #7): 3D proximity volume - player eye position vs the active TV/radio source position
+    player.rig.updateWorldMatrix(true, false);
+    camera.getWorldPosition(_musicListenerPos);
+    if (music.mediaPlaying && MEDIA_LOCAL_POS[music.mediaSource]) {
+      _musicSourcePos.copy(MEDIA_LOCAL_POS[music.mediaSource]);
+      tank.group.localToWorld(_musicSourcePos);
+      music.update(rawDt, _musicListenerPos, _musicSourcePos);
+    } else {
+      music.update(rawDt);
+    }
     interior.setRoofHatchOpen(player.isOnRoof());
     dog.update(simDt, player, tank, [], state, world.activeTheme, addLog, weather);
     // Zombies disabled: peaceful ocean voyage with rare sea wildlife only
@@ -1899,7 +2002,8 @@ function animate(now) {
     state.dayFraction,
     weather.lightningFlash || 0,
     tank.muzzleLight ? tank.muzzleLight.intensity : 0,
-    weather
+    weather,
+    player.mode === 'inside' && player.floorLevel === 2 && !player.chaseView
   );
   // Hide solid exterior hull fill while player is inside below-deck bedrooms/wet-room (floorLevel === 0)
   // Hide below-deck interior box whenever viewing from outside (swimming, chase view, bridge) so it never shows between catamaran hulls or through lower hull!

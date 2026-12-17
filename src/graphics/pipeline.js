@@ -438,7 +438,7 @@ export class GraphicsPipeline {
     this._applyRendererResolution();
   }
 
-  update(dt, theme, isInside, dayFraction, lightningFlash = 0, muzzleIntensity = 0, weather = null) {
+  update(dt, theme, isInside, dayFraction, lightningFlash = 0, muzzleIntensity = 0, weather = null, isOnBridge = false) {
     const g = TERRAIN_GRADES[theme] || TERRAIN_GRADES.polar;
     const rate = Math.min(1, dt * 3.0);
 
@@ -446,13 +446,23 @@ export class GraphicsPipeline {
     const wCur = weather ? weather.current : 'clear';
     const isSummer = wCur === 'summer';
     const isClear = wCur === 'clear';
+    const isSunrise = wCur === 'sunrise';
+    const isSunset = wCur === 'sunset';
+    const isGolden = isSunrise || isSunset;
     const isBrightClear = isSummer || isClear;
+    const isBrightOpen = isBrightClear || isGolden;
     const sunElev = Math.sin((dayFraction - 0.25) * Math.PI * 2);
     const dayF = THREE.MathUtils.clamp((sunElev + 0.18) / 0.55, 0, 1);
-    const brightClearDay = !isInside && isBrightClear ? dayF : 0;
+    const effDayF = isGolden ? Math.max(dayF, 0.98) : dayF;
+    const onBridge = !isInside && isOnBridge;
+    const brightClearDay = !isInside && isBrightOpen ? effDayF : 0;
+    const brightInteriorDay = isInside && isBrightOpen ? effDayF : 0;
 
     let wtR = g.tint[0], wtG = g.tint[1], wtB = g.tint[2];
-    if (isBrightClear && !isInside && dayF > 0.15) {
+    if (isGolden && effDayF > 0.08) {
+      if (isSunrise) { wtR = 1.06; wtG = 1.00; wtB = 0.93; }
+      else { wtR = 1.10; wtG = 0.98; wtB = 0.86; }
+    } else if (isBrightClear && !isInside && effDayF > 0.15) {
       wtR = isSummer ? 1.03 : 1.01;
       wtG = 1.01;
       wtB = isSummer ? 0.99 : 1.02;
@@ -481,11 +491,12 @@ export class GraphicsPipeline {
     const filt = VISUAL_FILTERS[this.filterName] || VISUAL_FILTERS.default;
 
     // r26: suppress interior bloom so cabin ceiling lamps show crisp fittings & warm falloff, not white blobs
-    this.bloomPass.strength = (isInside
+    // r28 (owner #5): also suppress bloom on the open-air bridge so it does not glow/blow out in summer/clear
+    this.bloomPass.strength = (isInside || onBridge
       ? 0.035 + flashBoost * 0.4
       : this._curBloom + nightBoost + flashBoost) + filt.bloomAdd;
-    const isBrightDaySnow = !isInside && theme === 'polar' && sunElev > 0.05 && !isBrightClear;
-    this.bloomPass.threshold = filt.bloomAdd > 0.12 ? 0.95 : (isInside ? 2.8 : isBrightDaySnow ? 2.2 : sunElev < 0.05 ? 1.4 : 1.6);
+    const isBrightDaySnow = !isInside && theme === 'polar' && sunElev > 0.05 && !isBrightOpen;
+    this.bloomPass.threshold = filt.bloomAdd > 0.12 ? 0.95 : ((isInside || onBridge) ? 2.8 : isBrightDaySnow ? 2.2 : sunElev < 0.05 ? 1.4 : 1.6);
 
     // Update grade uniforms (combining terrain grade + active visual shader filter pack!)
     const u = this.gradePass.uniforms;
@@ -509,14 +520,18 @@ export class GraphicsPipeline {
     // used to stay at full strength all night)
     const lampLvl = this.interiorLampLevel == null ? 1 : this.interiorLampLevel; // r26: low ambient fill indoors so daylight windows & warm lamps drive lighting
     const targetEnv = isInside
-      ? preset.envIntensity * (0.006 + 0.032 * dayF + 0.042 * lampLvl)
-      : preset.envIntensity * (0.012 + (0.688 + 0.34 * brightClearDay) * Math.pow(dayF, 0.85));
+      ? preset.envIntensity * (0.006 + 0.032 * dayF + 0.042 * lampLvl + 0.30 * brightInteriorDay)
+      : preset.envIntensity * (0.012 + (0.688 + 0.34 * brightClearDay) * Math.pow(dayF, 0.85) * (1 - (onBridge ? 0.62 * brightClearDay : 0)));
     this.scene.environmentIntensity += (targetEnv - this.scene.environmentIntensity) * Math.min(1, dt * 4.0);
 
-    // Exposure adaptation (bright sunlit Summer/Clear daytime; cozy warm cabin interior; dark moody storms/night)
+    // Exposure adaptation (bright sunlit Summer/Clear daytime; bright Clear/Summer cabin daylight; cozy cabin at night/other weathers)
     const baseOutExp = isBrightDaySnow ? 0.4 : 0.43;
-    const clearDayExp = isSummer ? 0.78 : 0.72;
-    const targetExp = isInside ? 0.39 : THREE.MathUtils.lerp(baseOutExp, clearDayExp, brightClearDay);
+    const clearDayExp = isSummer ? 0.78 : isClear ? 0.72 : isSunrise ? 0.70 : 0.66;
+    const targetExp = isInside
+      ? THREE.MathUtils.lerp(0.39, 0.70, brightInteriorDay)
+      : onBridge
+      ? THREE.MathUtils.lerp(baseOutExp, clearDayExp * 0.72, brightClearDay)
+      : THREE.MathUtils.lerp(baseOutExp, clearDayExp, brightClearDay);
     this.renderer.toneMappingExposure += (targetExp - this.renderer.toneMappingExposure) * Math.min(1, dt * 3.0);
   }
 

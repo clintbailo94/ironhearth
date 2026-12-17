@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script>(function(){var B='20261216200440';try{fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(!j||!j.v||j.v===B)return;var k='ih-reload-'+j.v;if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1');var u=new URL(location.href);u.searchParams.set('v',j.v);location.replace(u.toString());}).catch(function(){});}catch(e){}})();</script>
+  <script>(function(){var B='20261217133650';try{fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(!j||!j.v||j.v===B)return;var k='ih-reload-'+j.v;if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1');var u=new URL(location.href);u.searchParams.set('v',j.v);location.replace(u.toString());}).catch(function(){});}catch(e){}})();</script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>IRONHEARTH 3D — 50ft Ocean Catamaran</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23c23b1e'/><text x='16' y='23' font-size='18' text-anchor='middle' fill='%23fff' font-family='sans-serif' font-weight='bold'>I</text></svg>" />
-  <link rel="stylesheet" href="./style.css?v=20261216200440" />
+  <link rel="stylesheet" href="./style.css?v=20261217133650" />
   <script type="importmap">
     {
       "imports": {
@@ -59,6 +59,13 @@
         <button id="btn-pause" class="pill-btn" title="Pause Menu (Esc)">❚❚</button>
       </div>
     </header>
+
+    <!-- Audio / media status bar (r28 owner #6): shows what is playing with Next + Stop controls -->
+    <div id="media-bar" class="glass hidden">
+      <span id="media-bar-label">♪ —</span>
+      <button id="media-next" class="pill-btn" title="Next track">⏭</button>
+      <button id="media-stop" class="pill-btn" title="Stop all audio">■</button>
+    </div>
 
     <!-- Left slim need bars -->
     <aside class="hud-needs glass" id="hud-needs">
@@ -219,6 +226,8 @@
               <option value="blizzard">Blizzard</option>
               <option value="summer">Summer (Warm Sunny &amp; Calm Seas)</option>
               <option value="clear">Clear</option>
+              <option value="sunrise">Sunrise (Golden Morning Light)</option>
+              <option value="sunset">Sunset (Golden Evening Light)</option>
               <option value="snow">Snow</option>
               <option value="rain">Rain</option>
               <option value="thunderstorm">Thunderstorm</option>
@@ -426,6 +435,14 @@
           <input id="set-vol-music" type="range" min="0" max="1" step="0.05" value="0.45" />
         </label>
         <label>
+          <span>TV Volume</span>
+          <input id="set-vol-tv" type="range" min="0" max="1" step="0.05" value="0.7" />
+        </label>
+        <label>
+          <span>Radio Volume</span>
+          <input id="set-vol-radio" type="range" min="0" max="1" step="0.05" value="0.7" />
+        </label>
+        <label>
           <span>Muffle Intensity <strong id="set-muffle-val">100%</strong></span>
           <input id="set-muffle" type="range" min="0" max="1.5" step="0.05" value="1.0" />
         </label>
@@ -499,6 +516,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=20261216200440"></script>
+  <script type="module" src="./src/main.js?v=20261217133650"></script>
 </body>
 </html>
