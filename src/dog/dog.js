@@ -1,6 +1,6 @@
-import { BODY_SCALE_X } from '../tank/dims.js?v=20261217133650';
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES } from '../tank/interior.js?v=20261217133650';
+import { BODY_SCALE_X, HULL, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, boundsOverlap, isIndoorSpot } from '../tank/dims.js?v=20261222120933';
+import { isPleasantWeather } from '../player/player.js?v=20261222120933';
 
 export class DogCompanion {
   constructor(tankGroup, scene, route, sound, textures = null) {
@@ -15,9 +15,9 @@ export class DogCompanion {
 
     this.isOutside = false;
     this.interior = null;
-    this.localPos = new THREE.Vector3(0.45, UPPER_FLOOR_Y, 0.72); // starts in open carpeted saloon
+    this.localPos = new THREE.Vector3(-0.8, UPPER_FLOOR_Y, 1.9); // starts in open carpeted saloon
     this.worldPos = new THREE.Vector3();
-    this.targetLocal = new THREE.Vector3(0.45, UPPER_FLOOR_Y, 0.72);
+    this.targetLocal = new THREE.Vector3(-0.8, UPPER_FLOOR_Y, 1.9);
 
     // States: 'follow' | 'sleep' | 'sit' | 'window' | 'alert' | 'wander'
     this.behavior = 'sit';
@@ -237,22 +237,13 @@ export class DogCompanion {
 
   _canStandAt(lx, lz, fy) {
     const r = 0.24;
-    const x = lx * BODY_SCALE_X;
-    if (fy >= ROOF_Y - 0.3) {
-      if (x < -1.56 + r || x > 1.56 - r || lz < -1.40 + r || lz > 2.90 - r) return false;
-      // Avoid +20% wider Bridge stairwell opening #2
-      if (x > -1.62 && x < -1.01 && lz > 0.58 && lz < 1.70) return false;
-    } else if (fy >= UPPER_FLOOR_Y - 0.3) {
-      const inCockpit = lz > 1.90;
-      const maxW = inCockpit ? 2.04 : 2.14;
-      if (x < -maxW + r || x > maxW - r || lz < -1.58 + r || lz > 3.74 - r) return false;
-      // Avoid +20% wider Main Deck stairwell openings #1 (forward wall) and #2 (port-aft)
-      if (x > -0.22 && x < 0.84 && lz > -1.66 && lz < -1.03) return false;
-      if (x > -1.62 && x < -1.01 && lz > 0.76 && lz < 1.70) return false;
-    } else {
-      if (x < -2.14 + r || x > 2.14 - r || lz < -1.56 + r || lz > 1.76 - r) return false;
-      // Avoid +20% wider Staircase #1 footprint against forward wall
-      if (x > -0.22 && x < 0.62 && lz < -1.03) return false;
+    const x = lx, fl = fy >= ROOF_Y - 0.3 ? 2 : fy >= UPPER_FLOOR_Y - 0.3 ? 1 : 0;
+    if (boundsOverlap(x, lz, fl, r) > 0.0001) return false;
+    if (this.stayIn && fl > 0 && !isIndoorSpot(x, lz, fl)) return false;
+    // Keep clear of stair openings and the stairs themselves
+    for (const s of STAIRCASES) {
+      if (fl !== s.fromFloor && fl !== s.toFloor) continue;
+      if (x > s.minX - r && x < s.maxX + r && lz > Math.min(s.zTop, s.zBottom) - r && lz < Math.max(s.zTop, s.zBottom) + r) return false;
     }
     if (this.interior && this.interior.colliders) {
       const topY = fy + 0.72;
@@ -277,12 +268,16 @@ export class DogCompanion {
         if (this._canStandAt(tx, tz, fy)) return [tx, tz];
       }
     }
-    if (fy >= ROOF_Y - 0.3) return [-0.45, 0.95];
-    if (fy >= UPPER_FLOOR_Y - 0.3) return [0.35, 0.72];
-    return [0.0, 0.65];
+    if (fy >= ROOF_Y - 0.3) return [-1.4, 0.2];
+    if (fy >= UPPER_FLOOR_Y - 0.3) return [-0.8, 1.9];
+    return [-0.45, 1.7];
   }
 
   update(dt, player, tank, zombies, state, theme, addLog, weather = null) {
+    this.stayIn = !isPleasantWeather(weather) && player.chaseView; // seen from outside in bad weather: everyone is indoors
+    if (this.stayIn && !this.isOutside && this.localPos.y > UPPER_FLOOR_Y - 0.4 && !isIndoorSpot(this.localPos.x, this.localPos.z, this.localPos.y > ROOF_Y - 0.4 ? 2 : 1)) {
+      this.localPos.set(-0.8, UPPER_FLOOR_Y, 1.9); this.targetLocal.copy(this.localPos); this.behavior = 'sit'; this.behaviorTimer = 8;
+    }
     if (this.barkCooldown > 0) this.barkCooldown = Math.max(0, this.barkCooldown - dt);
     if (this.whimperCooldown > 0) this.whimperCooldown = Math.max(0, this.whimperCooldown - dt);
     if (this.stumbleTimer > 0) this.stumbleTimer = Math.max(0, this.stumbleTimer - dt);
@@ -299,7 +294,7 @@ export class DogCompanion {
       if (playerInWater) {
         // Splash into the water right beside/in front of the player near the stern (clear of both catamaran & trawler hulls)
         tank.group.updateMatrixWorld(true);
-        const swimZ = tank.boatType === 'catamaran' ? 4.25 : 4.95;
+        const swimZ = HULL.sternZ + 0.5;
         const dogSwimLocal = new THREE.Vector3(0.20, 1.0, swimZ);
         this.worldPos.copy(dogSwimLocal);
         tank.group.localToWorld(this.worldPos);
@@ -319,7 +314,7 @@ export class DogCompanion {
       this.isOutside = false;
       this.isSwimming = false;
       this.tankGroup.add(this.group);
-      this.localPos.set(0.35, UPPER_FLOOR_Y, 2.95);
+      this.localPos.set(0.3, UPPER_FLOOR_Y, 7.2);
       this.behavior = 'follow';
       if (wasSwimming && addLog) addLog(`${state.config.dogName} climbed back aboard with you!`, 'info');
     } else if (this.isOutside) {
@@ -369,14 +364,14 @@ export class DogCompanion {
         this._dogBedApproachTimer = 0;
         // If Rusty was on another deck, bring him into the bedroom doorway so he walks right over
         if (Math.abs(this.localPos.y - LOWER_FLOOR_Y) > 0.5) {
-          this.localPos.set(-0.78 / BODY_SCALE_X, LOWER_FLOOR_Y, 0.38);
+          this.localPos.set(-1.6, LOWER_FLOOR_Y, -0.2);
         }
-        this.targetLocal.set(-0.80 / BODY_SCALE_X, LOWER_FLOOR_Y, 0.08);
+        this.targetLocal.set(-3.0, LOWER_FLOOR_Y, -0.7);
       }
     } else if (this.behavior === 'dog_bed' || this.behavior === 'to_dog_bed') {
       // Player got up -> Rusty hops off the bed back onto the bedroom walkway
-      this.localPos.set(-0.80 / BODY_SCALE_X, LOWER_FLOOR_Y, 0.18);
-      this.targetLocal.set(-0.80 / BODY_SCALE_X, LOWER_FLOOR_Y, 0.18);
+      this.localPos.set(-2.6, LOWER_FLOOR_Y, -0.6);
+      this.targetLocal.set(-2.6, LOWER_FLOOR_Y, -0.6);
       this.behavior = 'follow';
       this.behaviorTimer = 8;
     }
@@ -392,7 +387,7 @@ export class DogCompanion {
     if (scaredByStorm) {
       if (this.behavior !== 'hide_storm') {
         this.behavior = 'hide_storm';
-        this.targetLocal.set(-1.02, LOWER_FLOOR_Y, -0.55); // under the bedroom bunk
+        this.targetLocal.set(-2.9, LOWER_FLOOR_Y, -1.2); // under the bedroom bunk
         this.behaviorTimer = 15;
         if (addLog) addLog(`${state.config.dogName} is scared of the storm and crawled under the bed.`, 'warn');
       }
@@ -482,7 +477,7 @@ export class DogCompanion {
       }
     } else if (this.behavior === 'dog_bed') {
       // Snuggled neatly inside his round dog bed at the foot of the master bed!
-      const bp = (this.interior && this.interior.rustyBedPos) || { x: -1.63, y: LOWER_FLOOR_Y + 0.685, z: 0.08 };
+      const bp = (this.interior && this.interior.rustyBedPos) || { x: -3.86, y: LOWER_FLOOR_Y + 0.685, z: -0.86 };
       this.localPos.set(bp.x / BODY_SCALE_X, bp.y, bp.z);
       this.targetLocal.copy(this.localPos);
       this.group.position.set(bp.x, bp.y, bp.z);
@@ -492,13 +487,13 @@ export class DogCompanion {
     } else {
       if (this.behavior === 'to_dog_bed') {
         this._dogBedApproachTimer = (this._dogBedApproachTimer || 0) + dt;
-        const approachX = -0.80 / BODY_SCALE_X;
-        const approachZ = 0.08;
+        const approachX = -3.0;
+        const approachZ = -0.7;
         this.targetLocal.set(approachX, LOWER_FLOOR_Y, approachZ);
         const distToBedSide = Math.hypot(this.localPos.x - approachX, this.localPos.z - approachZ);
         if (distToBedSide < 0.35 || this._dogBedApproachTimer > 2.2) {
           this.behavior = 'dog_bed';
-          const bp = (this.interior && this.interior.rustyBedPos) || { x: -1.63, y: LOWER_FLOOR_Y + 0.685, z: 0.08 };
+          const bp = (this.interior && this.interior.rustyBedPos) || { x: -3.86, y: LOWER_FLOOR_Y + 0.685, z: -0.86 };
           this.localPos.set(bp.x / BODY_SCALE_X, bp.y, bp.z);
           this.targetLocal.copy(this.localPos);
           this.group.position.set(bp.x, bp.y, bp.z);
@@ -511,23 +506,24 @@ export class DogCompanion {
       }
       if (this.behavior !== 'dog_bed' && this.behavior !== 'to_dog_bed' && this.behaviorTimer <= 0) {
         const roll = Math.random();
-        const roofChance = player.mode === 'inside' && player.floorLevel === 2 ? 0.36 : 0.18;
+        const bridgeOk = isPleasantWeather(weather) && this.interior?.doors.door_bridge_hatch?.open;
+        const roofChance = !bridgeOk ? 0 : player.mode === 'inside' && player.floorLevel === 2 ? 0.36 : 0.18;
         if (roll < roofChance) {
           this.behavior = 'roof_play';
-          this.targetLocal.set(-0.55 + (Math.random() - 0.5) * 0.45, ROOF_Y, 1.45 + (Math.random() - 0.5) * 0.35);
+          this.targetLocal.set(-1.2 + (Math.random() - 0.5) * 0.9, ROOF_Y, 1.6 + (Math.random() - 0.5) * 1.6);
           this.behaviorTimer = 14 + Math.random() * 12;
           this._roofHopTimer = 3.2;
         } else if (roll < roofChance + 0.30) {
           this.behavior = 'sleep';
-          this.targetLocal.set(0.45, UPPER_FLOOR_Y, 0.72);
+          this.targetLocal.set(-0.9, UPPER_FLOOR_Y, 1.9);
           this.behaviorTimer = 14 + Math.random() * 10;
         } else if (roll < roofChance + 0.50) {
           this.behavior = 'window';
-          this.targetLocal.set(0.0, UPPER_FLOOR_Y, -0.95);
+          this.targetLocal.set(1.9, UPPER_FLOOR_Y, -1.6);
           this.behaviorTimer = 10 + Math.random() * 8;
-        } else if (roll < roofChance + 0.68) {
+        } else if (bridgeOk && roll < roofChance + 0.68) {
           this.behavior = 'conservatory';
-          this.targetLocal.set(0.0, ROOF_Y, 0.55);
+          this.targetLocal.set(0.0, ROOF_Y, 0.4);
           this.behaviorTimer = 12 + Math.random() * 10;
         } else {
           this.behavior = 'follow';
@@ -539,7 +535,7 @@ export class DogCompanion {
         this._roofHopTimer = (this._roofHopTimer || 3.0) - dt;
         if (this._roofHopTimer <= 0) {
           this._roofHopTimer = 2.8 + Math.random() * 2.4;
-          this.targetLocal.set(-0.45 + (Math.random() - 0.5) * 0.65, ROOF_Y, 1.55 + (Math.random() - 0.5) * 0.45);
+          this.targetLocal.set(-1.0 + (Math.random() - 0.5) * 1.6, ROOF_Y, 1.4 + (Math.random() - 0.5) * 2.2);
         }
       }
 
@@ -547,9 +543,9 @@ export class DogCompanion {
         const fy = player.floorLevel === 2 ? ROOF_Y : player.floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y;
         const pxUnscaled = player.localPos.x / BODY_SCALE_X;
         this.targetLocal.set(
-          THREE.MathUtils.clamp(pxUnscaled + 0.45, -1.3, 1.3),
+          pxUnscaled + 0.5,
           fy,
-          THREE.MathUtils.clamp(player.localPos.z + 0.55, -1.35, player.floorLevel === 0 ? 1.55 : 3.2)
+          player.localPos.z + 0.55
         );
       }
 
@@ -558,8 +554,8 @@ export class DogCompanion {
         const toOrFromRoof = this.targetLocal.y > UPPER_FLOOR_Y + 0.5 || this.localPos.y > UPPER_FLOOR_Y + 0.5;
         this.localPos.y = this.targetLocal.y;
         const [sx, sz] = this._findFreeSpot(
-          toOrFromRoof ? -0.45 : 0.0,
-          toOrFromRoof ? 0.65 : 0.65,
+          this.localPos.y > ROOF_Y - 0.3 ? -1.6 : this.localPos.y < UPPER_FLOOR_Y - 0.3 ? -0.45 : toOrFromRoof ? -1.9 : -0.3,
+          this.localPos.y > ROOF_Y - 0.3 ? 2.6 : this.localPos.y < UPPER_FLOOR_Y - 0.3 ? 1.8 : toOrFromRoof ? 0.8 : -1.6,
           this.localPos.y
         );
         this.localPos.x = sx;

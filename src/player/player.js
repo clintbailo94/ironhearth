@@ -1,29 +1,46 @@
-import { BODY_SCALE_X } from '../tank/dims.js?v=20261217133650';
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, HALL_HALF_X } from '../tank/interior.js?v=20261217133650';
+import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, STAIR1, STAIR2, ROOM_NAMES, boundsOverlap, deckHalfX, isIndoorSpot, roomAt } from '../tank/dims.js?v=20261222120933';
+const S1X = (STAIR1.x0 + STAIR1.x1) / 2, S2X = (STAIR2.x0 + STAIR2.x1) / 2;
 const floorY_ = (f) => (f === 2 ? ROOF_Y : f === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y);
 
 export const INSIDE_PLAYER_RADIUS = 0.22; // >= 2.75x camera.near (0.08) -> zero wall clipping on lower deck!
-export const DEFAULT_SPAWN_LOCAL = [0.25, UPPER_FLOOR_Y, 0.85];
+export const DEFAULT_SPAWN_LOCAL = [-0.35, UPPER_FLOOR_Y, 2.35];
 
+// r29 (owner #3, #10): the only weather the survivor will stroll outside in when watched from outside
+const PLEASANT = new Set(['summer', 'clear', 'sunrise', 'sunset', 'heatwave']);
+export function isPleasantWeather(w) {
+  return !w || (PLEASANT.has(w.current) && !((w.stormIntensity || 0) > 0.35));
+}
+
+const PI = Math.PI;
 const WANDER_SPOTS = [
-  // Floor 1: Main Deck (Saloon, Galley, Aft Deck)
-  { id: 'saloon_center',      floor: 1, x:  0.25, z:  0.55, lookYaw:  0.25,           action: 'look' },
-  { id: 'saloon_window_stbd', floor: 1, x:  1.05, z: -0.55, lookYaw: -Math.PI / 2,   action: 'window' },
-  { id: 'galley',             floor: 1, x: -0.65, z:  0.20, lookYaw:  Math.PI / 2,   action: 'look' },
-  { id: 'saloon_sofa',        floor: 1, x:  1.15, z:  0.66, lookYaw:  Math.PI / 2,   action: 'sit' },
-  { id: 'aft_deck_center',    floor: 1, x:  0.00, z:  2.55, lookYaw:  Math.PI,       action: 'look' },
-  { id: 'aft_deck_rail',      floor: 1, x:  0.65, z:  3.15, lookYaw:  Math.PI,       action: 'window' },
-  { id: 'aft_sofa',           floor: 1, x: -0.60, z:  2.85, lookYaw:  0.0,           action: 'sit' },
-  // Floor 2: Open-Air Bridge & Flybridge
-  { id: 'helm',               floor: 2, x:  0.00, z:  0.28, lookYaw:  0.0,           action: 'look' },
-  { id: 'bridge_bench',       floor: 2, x:  0.58, z:  0.45, lookYaw: -Math.PI / 2,   action: 'sit' },
-  { id: 'flybridge_aft',      floor: 2, x:  0.35, z:  2.15, lookYaw:  Math.PI,       action: 'window' },
-  { id: 'flybridge_port',     floor: 2, x: -0.60, z:  2.20, lookYaw:  Math.PI * 0.75, action: 'window' },
-  // Floor 0: Below-Deck Hallway & Bedroom
-  { id: 'hallway',            floor: 0, x:  0.00, z:  0.15, lookYaw:  Math.PI,       action: 'look' },
-  { id: 'bedroom',            floor: 0, x: -0.82, z:  0.12, lookYaw:  Math.PI / 2,   action: 'look' },
-];
+  // Main deck, inside
+  { id: 'saloon_center',   floor: 1, x: -0.40, z:  1.70, lookYaw: 0.25,     action: 'look' },
+  { id: 'saloon_aft',      floor: 1, x:  0.20, z:  3.05, lookYaw: PI,       action: 'window' },
+  { id: 'galley',          floor: 1, x: -1.55, z: -2.60, lookYaw: PI / 2,   action: 'look' },
+  { id: 'indoor_helm',     floor: 1, x:  1.35, z: -3.00, lookYaw: 0,        action: 'window' },
+  { id: 'window_stbd',     floor: 1, x:  2.30, z: -1.60, lookYaw: -PI / 2,  action: 'window' },
+  { id: 'dinette',         floor: 1, x: -1.60, z: -0.60, lookYaw: PI / 2,   action: 'look' },
+  // Outside decks
+  { id: 'aft_deck_center', floor: 1, x:  0.20, z:  5.60, lookYaw: PI,       action: 'look' },
+  { id: 'aft_deck_rail',   floor: 1, x:  2.40, z:  7.60, lookYaw: PI,       action: 'window' },
+  { id: 'aft_lounge',      floor: 1, x: -2.10, z:  6.40, lookYaw: -PI / 2,  action: 'look' },
+  { id: 'side_deck_port',  floor: 1, x: -3.92, z: -0.60, lookYaw: PI / 2,   action: 'window' },
+  { id: 'side_deck_stbd',  floor: 1, x:  3.92, z:  0.80, lookYaw: -PI / 2,  action: 'window' },
+  { id: 'foredeck',        floor: 1, x:  0.00, z: -5.80, lookYaw: 0,        action: 'look' },
+  { id: 'bow_rail',        floor: 1, x:  0.00, z: -8.40, lookYaw: 0,        action: 'window' },
+  // Bridge
+  { id: 'helm',            floor: 2, x:  0.90, z: -1.60, lookYaw: 0,        action: 'look' },
+  { id: 'flybridge_aft',   floor: 2, x:  1.40, z:  5.10, lookYaw: PI,       action: 'window' },
+  { id: 'flybridge_port',  floor: 2, x: -1.70, z:  2.40, lookYaw: PI / 2,   action: 'window' },
+  // Below deck
+  { id: 'hallway',         floor: 0, x: -0.45, z:  1.70, lookYaw: PI,       action: 'look' },
+  { id: 'nook',            floor: 0, x: -2.10, z:  3.60, lookYaw: PI / 2,   action: 'look' },
+  { id: 'cinema',          floor: 0, x:  1.85, z: -1.10, lookYaw: 0,        action: 'look' },
+  { id: 'suite',           floor: 0, x: -1.60, z: -4.30, lookYaw: PI / 2,   action: 'look' },
+  { id: 'engine',          floor: 0, x: -0.20, z:  5.20, lookYaw: PI,       action: 'look' },
+  { id: 'bedroom',         floor: 0, x: -2.20, z: -0.70, lookYaw: PI / 2,   action: 'look' },
+].map((s) => ({ ...s, indoor: isIndoorSpot(s.x, s.z, s.floor) }));
 
 export class PlayerController {
   constructor(camera, domElement, tank, interior, scene, route, sound) {
@@ -47,7 +64,7 @@ export class PlayerController {
     this.chaseView = false;
     this.chaseYaw = 0.72;
     this.chasePitch = 0.28;
-    this.chaseDist = 14.5;
+    this.chaseDist = 23;
     this.pitch = -0.04;
     this.velY = 0;
     this.onGround = true;
@@ -421,25 +438,25 @@ export class PlayerController {
     this.sound.playLadderClank();
     if (dir === 'toHull') {
       this.floorLevel = 0;
-      this.localPos.set(0.82, LOWER_FLOOR_Y, -1.38);
-      this.yaw = -Math.PI / 2;
+      this.localPos.set(S1X, LOWER_FLOOR_Y, STAIR1.zBottom + 0.32);
+      this.yaw = Math.PI;
     } else if (dir === 'fromHull') {
       this.floorLevel = 1;
-      this.localPos.set(-0.44, UPPER_FLOOR_Y, -1.38);
-      this.yaw = Math.PI / 2;
+      this.localPos.set(S1X, UPPER_FLOOR_Y, STAIR1.zTop - 0.32);
+      this.yaw = 0;
     } else if (dir === 'up' || dir === 'roof') {
       if (this.interior.doors.door_bridge_hatch && !this.interior.doors.door_bridge_hatch.open) {
         return false; // Weatherproof bridge hatch is closed!
       }
       this.floorLevel = 2;
-      this.localPos.set(-1.36, ROOF_Y, 1.94);
-      this.yaw = 0;
+      this.localPos.set(S2X, ROOF_Y, STAIR2.zTop + 0.34);
+      this.yaw = Math.PI;
     } else {
       if (this.interior.doors.door_bridge_hatch && !this.interior.doors.door_bridge_hatch.open) {
         return false;
       }
       this.floorLevel = 1;
-      this.localPos.set(-1.36, UPPER_FLOOR_Y, 0.54);
+      this.localPos.set(S2X, UPPER_FLOOR_Y, STAIR2.zBottom - 0.34);
       this.yaw = 0;
     }
     this.velY = 0;
@@ -453,7 +470,7 @@ export class PlayerController {
     if (!this.tank.isStopped()) return false;
     this.rest = null;
     this.mode = 'swimming';
-    const spawnLocal = new THREE.Vector3(0.75, 1.0, 5.55);
+    const spawnLocal = new THREE.Vector3(0.75, 1.0, HULL.sternZ + 1.3);
     this.tank.group.updateMatrixWorld(true);
     this.worldPos.copy(spawnLocal);
     this.tank.group.localToWorld(this.worldPos);
@@ -475,7 +492,7 @@ export class PlayerController {
     if (this.mode !== 'swimming') return false;
     this.mode = 'inside';
     this.floorLevel = 1;
-    this.localPos.set(0.75, UPPER_FLOOR_Y, 3.35);
+    this.localPos.set(0.75, UPPER_FLOOR_Y, DECK.aftZ - 0.5);
     this.tank.group.add(this.rig);
     this.yaw = 0;
     this.pitch = 0;
@@ -497,7 +514,7 @@ export class PlayerController {
   leaveTurret() {
     this.mode = 'inside';
     this.floorLevel = 2;
-    this.localPos.set(-1.15, ROOF_Y, -0.35);
+    this.localPos.set(-1.4, ROOF_Y, 0.2);
     this.ensureUnstuck();
     this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
@@ -508,7 +525,7 @@ export class PlayerController {
     if (!this.tank.isStopped() || this.tank.floating) return false; // r11: no stepping out at sea
     this.mode = 'outside';
     // Place player just behind the rear boarding steps in world space
-    const spawnLocal = new THREE.Vector3(0, 0, 7.1);
+    const spawnLocal = new THREE.Vector3(0, 0, HULL.sternZ + 1.4);
     this.worldPos.copy(spawnLocal);
     this.tank.group.localToWorld(this.worldPos);
     this.worldPos.y = this.route.getHeight(this.worldPos.x, this.worldPos.z, theme);
@@ -529,8 +546,8 @@ export class PlayerController {
 
   boardTank() {
     this.mode = 'inside';
-    this.floorLevel = 0;
-    this.localPos.set(-0.35, LOWER_FLOOR_Y, 4.95); // Inside rear bump space
+    this.floorLevel = 1;
+    this.localPos.set(0.75, UPPER_FLOOR_Y, DECK.aftZ - 0.5);
     this.tank.group.add(this.rig);
     this.yaw = 0; // looking forward into the tank
     this.pitch = 0;
@@ -546,7 +563,7 @@ export class PlayerController {
   climbToRoofFromOutside() {
     this.mode = 'inside';
     this.floorLevel = 2;
-    this.localPos.set(1.2 * BODY_SCALE_X, ROOF_Y, 3.78);
+    this.localPos.set(1.4, ROOF_Y, 4.9);
     this.tank.group.add(this.rig);
     this.yaw = Math.PI / 2;
     this.pitch = 0;
@@ -564,7 +581,7 @@ export class PlayerController {
     if (!this.tank.isStopped() || this.tank.floating) return false;
     const ok = this.exitToOutside(theme);
     if (!ok) return false;
-    const p = new THREE.Vector3(2.6 * BODY_SCALE_X + 0.6, 0, 3.78);
+    const p = new THREE.Vector3(HULL.halfX + 1.2, 0, 3.78);
     this.tank.group.localToWorld(p);
     this.worldPos.set(p.x, this.route.getHeight(p.x, p.z, theme), p.z);
     this.yaw = this.tank.headingRad - Math.PI / 2;
@@ -573,7 +590,7 @@ export class PlayerController {
   }
 
   isOnRoof() {
-    return this.mode === 'inside' && this.floorLevel === 2 && this.localPos.z > 1.85;
+    return this.mode === 'inside' && this.floorLevel === 2 && this.localPos.z > 2.4;
   }
 
   getWorldPosition(target = new THREE.Vector3()) {
@@ -600,19 +617,11 @@ export class PlayerController {
 
   getRoomName() {
     if (this.mode === 'swimming') return 'Swimming (Open Sea)';
-    const z = this.localPos.z;
-    const lx = this.localPos.x / BODY_SCALE_X;
-    if (this.floorLevel === 2) {
-      return z > 1.22 ? 'Flybridge Sun Deck' : 'Bridge';
-    }
-    if (this.floorLevel === 1) {
-      if (z > 1.90) return 'Aft Cockpit';
-      if (lx < -0.75) return 'Galley';
-      return 'Saloon';
-    }
-    if (lx < -HALL_HALF_X) return z > 0.60 ? 'Wet Room (Below Deck)' : 'Master Bedroom (Below Deck)';
-    if (lx > HALL_HALF_X) return z < -0.60 ? 'Below-Deck Hallway' : 'Storage & Provisions (Below Deck)';
-    return 'Below-Deck Hallway';
+    const id = roomAt(this.localPos.x, this.localPos.z, this.floorLevel);
+    if (id === 'bridge' && this.localPos.z > 2.2) return 'Flybridge Sun Deck';
+    if (id === 'saloon' && this.localPos.z < -1.3) return this.localPos.x < 0.2 ? 'Galley' : 'Indoor Helm';
+    if (id === 'hallway' && this.localPos.x < LOW.corrX0) return 'Reading Nook (Below Deck)';
+    return ROOM_NAMES[id];
   }
 
   _getStairState(x, z, curFloor) {
@@ -665,6 +674,7 @@ export class PlayerController {
     }
 
     if (isPaused) return;
+    this.pleasant = isPleasantWeather(weather);
 
     // r27d: Handle transition into & out of outside/chaseView
     if (this.chaseView) {
@@ -853,8 +863,9 @@ export class PlayerController {
       const shakeRoll = effShake > 0.002 ? (Math.random() - 0.5) * effShake * 0.45 : 0;
       const eyeYClamped = Math.min(this.localPos.y + deckEye + vibY + shakeY, maxHeadY);
       // r27 (owner #5): Clamp camera X/Z strictly inside hull walls (>= 0.18m clearance) so camera NEVER clips through walls!
-      const camX = THREE.MathUtils.clamp(this.localPos.x + vibX + shakeX, -2.02, 2.02);
-      const camZ = THREE.MathUtils.clamp(this.localPos.z, -1.44, this.floorLevel === 0 ? 1.66 : 3.68);
+      const fl = this.floorLevel, hxCam = (fl === 0 ? LOW.halfX : fl === 1 ? deckHalfX(this.localPos.z) : FLY.halfX) - 0.18;
+      const camX = THREE.MathUtils.clamp(this.localPos.x + vibX + shakeX, -hxCam, hxCam);
+      const camZ = THREE.MathUtils.clamp(this.localPos.z, (fl === 0 ? LOW.z0 : fl === 1 ? DECK.foreZ : FLY.z0) + 0.18, (fl === 0 ? LOW.z1 : fl === 1 ? DECK.aftZ : FLY.z1) - 0.18);
       this.rig.position.set(camX, eyeYClamped, camZ);
       this.rig.rotation.order = 'YXZ';
       this.rig.rotation.set(this.pitch - this.landDip * 0.25, this.yaw, swayRoll + shakeRoll);
@@ -871,16 +882,16 @@ export class PlayerController {
       // Prevent swimming inside the boat's hull footprint
       const testLocal = this._tmpVec1.set(nextX, 1.5, nextZ);
       this.tank.group.worldToLocal(testLocal);
-      const hitsHull = Math.abs(testLocal.x) < 2.55 && testLocal.z > -5.25 && testLocal.z < 4.55;
+      const hitsHull = Math.abs(testLocal.x) < HULL.halfX + 0.4 && testLocal.z > HULL.bowZ - 0.6 && testLocal.z < HULL.sternZ + 0.35;
       if (!hitsHull) {
         this.worldPos.x = nextX;
         this.worldPos.z = nextZ;
       }
 
-      // Keep swimmer within 42m of boat
+      // Keep swimmer within 48m of boat
       const dBoat = Math.hypot(this.worldPos.x - this.tank.group.position.x, this.worldPos.z - this.tank.group.position.z);
-      if (dBoat > 42) {
-        const pull = 42 / dBoat;
+      if (dBoat > 48) {
+        const pull = 48 / dBoat;
         this.worldPos.x = this.tank.group.position.x + (this.worldPos.x - this.tank.group.position.x) * pull;
         this.worldPos.z = this.tank.group.position.z + (this.worldPos.z - this.tank.group.position.z) * pull;
       }
@@ -911,7 +922,7 @@ export class PlayerController {
       const testLocal = this._tmpVec1.set(nextX, this.worldPos.y + 1, nextZ);
       this.tank.group.worldToLocal(testLocal);
       const hitsTank =
-        Math.abs(testLocal.x) < 2.25 && testLocal.z > -4.95 && testLocal.z < 5.75;
+        Math.abs(testLocal.x) < HULL.halfX + 0.3 && testLocal.z > HULL.bowZ && testLocal.z < HULL.sternZ;
 
       if (!hitsTank) {
         this.worldPos.x = nextX;
@@ -977,34 +988,10 @@ export class PlayerController {
     const effFloor = stair ? (stair.t >= 0.5 ? stair.stair.toFloor : stair.stair.fromFloor) : floorLevel;
     const effPy = stair ? stair.y : py;
     const pTop = effPy + 1.55;
-    let overlap = 0;
-    if (effFloor === 2) {
-      const minX = -1.58 + radius, maxX = 1.58 - radius;
-      const minZ = -1.44 + radius, maxZ = 2.94 - radius;
-      if (x < minX) overlap += minX - x;
-      if (x > maxX) overlap += x - maxX;
-      if (z < minZ) overlap += minZ - z;
-      if (z > maxZ) overlap += z - maxZ;
-    } else if (effFloor === 1) {
-      const inCockpit = z > 1.90;
-      const minX = (inCockpit ? -2.08 : -2.18) + radius;
-      const maxX = (inCockpit ? 2.08 : 2.18) - radius;
-      const minZ = -1.62 + radius, maxZ = 3.78 - radius;
-      if (x < minX) overlap += minX - x;
-      if (x > maxX) overlap += x - maxX;
-      if (z < minZ) overlap += minZ - z;
-      if (z > maxZ) overlap += z - maxZ;
-    } else {
-      const minX = -2.18 + radius, maxX = 2.18 - radius;
-      const minZ = -1.60 + radius, maxZ = 1.80 - radius;
-      if (x < minX) overlap += minX - x;
-      if (x > maxX) overlap += x - maxX;
-      if (z < minZ) overlap += minZ - z;
-      if (z > maxZ) overlap += z - maxZ;
-    }
+    let overlap = boundsOverlap(x, z, effFloor, radius);
 
     for (const c of this.interior.colliders) {
-      if (!c.active) continue;
+      if (!c.active || (this._openDoors && this._openDoors.has(c))) continue;
       if (pTop <= c.minY || effPy >= c.maxY - 0.1) continue;
       const ox = Math.min(x + radius - c.minX, c.maxX - (x - radius));
       const oz = Math.min(z + radius - c.minZ, c.maxZ - (z - radius));
@@ -1015,8 +1002,10 @@ export class PlayerController {
 
   _planFloorPath(fromX, fromZ, toX, toZ, floor) {
     const step = 0.15;
-    const minX = -2.10, maxX = 2.10;
-    const minZ = -1.55, maxZ = 3.65;
+    const hx = floor === 0 ? LOW.halfX : floor === 1 ? DECK.halfX : FLY.halfX;
+    const minX = -hx, maxX = hx;
+    const minZ = floor === 0 ? LOW.z0 : floor === 1 ? DECK.foreZ : FLY.z0;
+    const maxZ = floor === 0 ? LOW.z1 : floor === 1 ? DECK.aftZ : FLY.z1;
     const nx = Math.round((maxX - minX) / step) + 1;
     const nz = Math.round((maxZ - minZ) / step) + 1;
     const toIdx = (x, z) => [
@@ -1094,8 +1083,11 @@ export class PlayerController {
     }
     raw.reverse();
     if (raw.length > 0) {
-      raw[raw.length - 1].x = toX;
-      raw[raw.length - 1].z = toZ;
+      const ti = toIdx(toX, toZ);
+      if (isFree(ti[0], ti[1]) && this._getInsideOverlapForFloor(toX, toZ, fy, floor, INSIDE_PLAYER_RADIUS) <= 0.0001) {
+        raw[raw.length - 1].x = toX;
+        raw[raw.length - 1].z = toZ;
+      }
     }
     // Simplify collinear intermediate points
     const pts = [];
@@ -1112,17 +1104,20 @@ export class PlayerController {
     return pts;
   }
 
-  _buildMultiFloorPath(targetSpot) {
-    const hatchOpen = !this.interior.doors.door_bridge_hatch || this.interior.doors.door_bridge_hatch.open;
-    if (targetSpot.floor === 2 && !hatchOpen) return null;
+  // Doors the survivor may open on the way (never the swim gate or the bridge hatch)
+  _walkableDoors() {
+    return Object.entries(this.interior.doors).filter(([n]) => n !== 'door_swim_gate' && n !== 'door_bridge_hatch').map(([name, d]) => ({ name, d }));
+  }
 
-    // Gently open interior passage doors if needed (never open swim gate!)
-    if (targetSpot.floor === 1 && targetSpot.z > 1.90 && this.interior.doors.door_cockpit && !this.interior.doors.door_cockpit.open) {
-      this.interior.toggleDoor('door_cockpit');
-    }
-    if (targetSpot.id === 'bedroom' && this.interior.doors.door_bedroom && !this.interior.doors.door_bedroom.open) {
-      this.interior.toggleDoor('door_bedroom');
-    }
+  _buildMultiFloorPath(targetSpot) {
+    this._openDoors = new Set(this._walkableDoors().map((o) => o.d.collider));
+    try { return this._buildPath(targetSpot); } finally { this._openDoors = null; }
+  }
+
+  _buildPath(targetSpot) {
+    const hatch = this.interior.doors.door_bridge_hatch;
+    const hatchOpen = !hatch || hatch.open;
+    if (targetSpot.floor === 2 && !hatchOpen) return null;
 
     const segments = [];
     let curF = this.floorLevel;
@@ -1140,24 +1135,16 @@ export class PlayerController {
 
     // Navigate floor-by-floor via the real staircases
     while (curF !== targetSpot.floor) {
-      if (curF === 0 && targetSpot.floor > 0) {
-        if (!appendFloorWalk(0.72, -1.38, 0)) return null;
-        segments.push({ x: -0.38, z: -1.38, floor: 1, isStair: true });
-        curF = 1; curX = -0.38; curZ = -1.38;
-      } else if (curF === 1 && targetSpot.floor === 0) {
-        if (!appendFloorWalk(-0.38, -1.38, 1)) return null;
-        segments.push({ x: 0.72, z: -1.38, floor: 0, isStair: true });
-        curF = 0; curX = 0.72; curZ = -1.38;
-      } else if (curF === 1 && targetSpot.floor === 2) {
-        if (!hatchOpen) return null;
-        if (!appendFloorWalk(-1.36, 0.56, 1)) return null;
-        segments.push({ x: -1.36, z: 1.88, floor: 2, isStair: true });
-        curF = 2; curX = -1.36; curZ = 1.88;
-      } else if (curF === 2 && targetSpot.floor < 2) {
-        if (!hatchOpen) return null;
-        if (!appendFloorWalk(-1.36, 1.88, 2)) return null;
-        segments.push({ x: -1.36, z: 0.56, floor: 1, isStair: true });
-        curF = 1; curX = -1.36; curZ = 0.56;
+      const up = targetSpot.floor > curF, s = STAIRCASES[(up ? curF : curF - 1)];
+      if (s.toFloor === 2 && !hatchOpen) return null;
+      const sx = (s.minX + s.maxX) / 2, dir = Math.sign(s.zTop - s.zBottom);
+      const bottom = { x: sx, z: s.zBottom - dir * 0.3 }, top = { x: sx, z: s.zTop + dir * 0.3 };
+      const from = up ? bottom : top, to = up ? top : bottom;
+      if (s) {
+        if (!appendFloorWalk(from.x, from.z, curF)) return null;
+        curF = up ? s.toFloor : s.fromFloor;
+        segments.push({ x: to.x, z: to.z, floor: curF, isStair: true });
+        curX = to.x; curZ = to.z;
       } else {
         return null;
       }
@@ -1172,11 +1159,12 @@ export class PlayerController {
     const recent = this.wander.visitedIds.slice(-3);
     const candidates = WANDER_SPOTS.filter((s) => {
       if (s.floor === 2 && !hatchOpen) return false;
+      if (!this.pleasant && !s.indoor) return false;
       if (recent.includes(s.id)) return false;
       const d = Math.hypot(s.x - this.localPos.x, s.z - this.localPos.z) + Math.abs(s.floor - this.floorLevel) * 2.5;
       return d > 1.2;
     });
-    const pool = candidates.length ? candidates : WANDER_SPOTS.filter((s) => s.floor !== 2 || hatchOpen);
+    const pool = candidates.length ? candidates : WANDER_SPOTS.filter((s) => (s.floor !== 2 || hatchOpen) && (this.pleasant || s.indoor));
     // Shuffle candidates and pick the first one with a valid collision-free path
     const shuffled = [...pool].sort(() => Math.random() - 0.5);
     for (const spot of shuffled) {
@@ -1203,6 +1191,34 @@ export class PlayerController {
     const w = this.wander;
     const radius = INSIDE_PLAYER_RADIUS;
 
+    // r29 (owner #3, #10): in rain, storms and hurricanes the survivor is never out on deck. If the weather turns, they come in and shut up the cabin.
+    if (!this.pleasant) {
+      const walkingOut = w.spot && !w.spot.indoor && w.state === 'walk';
+      if (!isIndoorSpot(this.localPos.x, this.localPos.z, this.floorLevel) || walkingOut) {
+        if (!isIndoorSpot(this.localPos.x, this.localPos.z, this.floorLevel)) {
+          this.floorLevel = 1;
+          this.localPos.set(...DEFAULT_SPAWN_LOCAL);
+          this.ensureUnstuck();
+        }
+        w.queue = []; w.spot = null; w.state = 'pause'; w.pauseTimer = 0.8;
+      }
+      for (const n of ['door_cockpit', 'door_foredeck', 'door_bridge_hatch']) if (this.interior.doors[n]?.open) this.interior.toggleDoor(n);
+    }
+    // Open the next door on the way
+    if (w.state === 'walk' && w.queue.length) {
+      for (const { name, d } of this._walkableDoors()) {
+        if (d.open) continue;
+        const c = d.collider, cx = (c.minX + c.maxX) / 2, cz = (c.minZ + c.maxZ) / 2;
+        if (Math.abs(c.minY - floorY_(this.floorLevel)) > 0.8 || Math.hypot(cx - this.localPos.x, cz - this.localPos.z) > 1.0) continue;
+        let ax = this.localPos.x, az = this.localPos.z;
+        for (const q of w.queue.slice(0, 4)) {
+          const L = (q.x - ax) ** 2 + (q.z - az) ** 2 || 1, k = THREE.MathUtils.clamp(((cx - ax) * (q.x - ax) + (cz - az) * (q.z - az)) / L, 0, 1);
+          if (Math.hypot(ax + (q.x - ax) * k - cx, az + (q.z - az) * k - cz) < 0.5) { this.interior.toggleDoor(name); this.sound.playDoor(); break; }
+          ax = q.x; az = q.z;
+        }
+      }
+    }
+
     if (w.state === 'idle' || w.state === 'pause' || w.state === 'sit') {
       w.pauseTimer -= dt;
       if (w.spot && w.spot.lookYaw != null) {
@@ -1224,7 +1240,7 @@ export class PlayerController {
         const dx = wp.x - this.localPos.x;
         const dz = wp.z - this.localPos.z;
         const dist = Math.hypot(dx, dz);
-        if (dist < 0.14) {
+        if (dist < 0.035) {
           w.queue.shift();
           w.stuckTimer = 0;
         } else {
@@ -1318,7 +1334,7 @@ export class PlayerController {
     const floorY = floorY_(this.floorLevel);
     if (!Number.isFinite(this.localPos.x) || !Number.isFinite(this.localPos.z)) {
       this.localPos.set(...DEFAULT_SPAWN_LOCAL);
-      this.floorLevel = 0;
+      this.floorLevel = 1;
       return;
     }
     this.localPos.y = Math.max(floorY, this.localPos.y);
@@ -1330,7 +1346,7 @@ export class PlayerController {
     // Search outward in concentric rings for the nearest completely free spot
     const ox = this.localPos.x;
     const oz = this.localPos.z;
-    for (let dist = 0.08; dist <= 2.6; dist += 0.08) {
+    for (let dist = 0.08; dist <= 3.4; dist += 0.08) {
       const steps = Math.max(12, Math.round(dist * 24));
       for (let i = 0; i < steps; i++) {
         const ang = (i / steps) * Math.PI * 2;
@@ -1344,13 +1360,9 @@ export class PlayerController {
     }
 
     // Fallback to guaranteed free walkway spot on current floor
-    if (this.floorLevel === 2) {
-      this.localPos.set(-1.0 * BODY_SCALE_X, ROOF_Y, 0.6);
-    } else if (this.floorLevel === 1) {
-      this.localPos.set(-0.45 * BODY_SCALE_X, UPPER_FLOOR_Y, 0.5);
-    } else {
-      this.localPos.set(...DEFAULT_SPAWN_LOCAL);
-    }
+    if (this.floorLevel === 2) this.localPos.set(-1.4, ROOF_Y, 0.2);
+    else if (this.floorLevel === 1) this.localPos.set(...DEFAULT_SPAWN_LOCAL);
+    else this.localPos.set(-0.45, LOWER_FLOOR_Y, 1.7);
   }
 
   _moveInsideWithCollisions(dx, dz, radius) {
@@ -1381,16 +1393,35 @@ export class PlayerController {
   // --- Rest poses across all 3 compact decks ---
   startRest(kind) {
     if (this.mode !== 'inside') return false;
+    const Y0 = LOWER_FLOOR_Y, Y1 = UPPER_FLOOR_Y, Y2 = ROOF_Y;
+    const P = (x, z, eyeY, yaw, pitch, standX, standZ, floor) => ({ x, z, eyeY, yaw, pitch, standX, standZ, floor });
     const poses = {
-      seat:        { x: 0.0,   z: -0.32, eyeY: ROOF_Y + 1.18,        yaw: 0,           pitch: -0.05, standX: 0.0,   standZ: 0.35,  floor: 2 },
-      bridgeBench: { x: 1.14,  z: 0.42,  eyeY: ROOF_Y + 1.05,        yaw: Math.PI / 2, pitch: -0.04, standX: 0.45,  standZ: 0.42,  floor: 2 },
-      bedSit:      { x: -1.63, z: -1.05, eyeY: LOWER_FLOOR_Y + 1.18, yaw: Math.PI,     pitch: -0.18, standX: -0.80, standZ: 0.12,  floor: 0 },
-      bedLie:      { x: -1.63, z: -1.18, eyeY: LOWER_FLOOR_Y + 0.88, yaw: Math.PI,     pitch: -0.06, standX: -0.80, standZ: 0.12,  floor: 0 },
-      tvSofa:      { x: 1.80,  z: 0.66,  eyeY: UPPER_FLOOR_Y + 1.10, yaw: Math.PI * 0.88, pitch: -0.02, standX: 1.15, standZ: 0.66,  floor: 1 },
-      lounge:      { x: 1.80,  z: 0.66,  eyeY: UPPER_FLOOR_Y + 1.10, yaw: Math.PI * 0.88, pitch: -0.02, standX: 1.15, standZ: 0.66,  floor: 1 },
-      aftBench:    { x: -0.78, z: 3.35,  eyeY: UPPER_FLOOR_Y + 1.12, yaw: 0,              pitch: -0.04, standX: -0.15, standZ: 2.95, floor: 1 },
-      roofChair:   { x: -0.18, z: 2.50,  eyeY: ROOF_Y + 1.06,        yaw: Math.PI,        pitch: -0.06, standX: -0.18, standZ: 1.95, floor: 2 },
-      roofLounger: { x: 0.96,  z: 2.12,  eyeY: ROOF_Y + 0.92,        yaw: Math.PI,     pitch: 0.12,  standX: 0.25,  standZ: 2.05,  floor: 2 },
+      // Bridge
+      seat:         P(0, -1.67, Y2 + 1.18, 0, -0.05, 0, -0.85, 2),
+      bridgeBench:  P(2.95, -0.7, Y2 + 1.05, PI / 2, -0.04, 2.2, -0.7, 2),
+      bridgeSofa:   P(1.75, 1.1, Y2 + 1.05, 0, -0.04, 1.75, 0.2, 2),
+      roofChair:    P(0.6, 5.0, Y2 + 1.06, PI, -0.06, 0.6, 4.3, 2),
+      roofLounger:  P(2.85, 3.5, Y2 + 0.92, PI, 0.12, 2.4, 2.3, 2),
+      roofLounger2: P(1.95, 3.5, Y2 + 0.92, PI, 0.12, 1.2, 3.4, 2),
+      hotTub:       P(-1.35, 5.15, Y2 + 0.98, 0, -0.04, -0.15, 4.2, 2),
+      // Main deck
+      tvSofa:       P(3.0, 1.15, Y1 + 1.10, PI * 0.88, -0.02, 1.5, 2.0, 1),
+      lounge:       P(3.0, 1.15, Y1 + 1.10, PI * 0.88, -0.02, 1.5, 2.0, 1),
+      dinette:      P(-3.05, -0.62, Y1 + 1.10, -PI / 2, -0.06, -1.6, -0.6, 1),
+      helmSeat:     P(2.2, -2.92, Y1 + 1.24, 0, -0.03, 2.2, -2.1, 1),
+      aftBench:     P(-1.75, 7.75, Y1 + 1.12, 0, -0.04, -1.4, 6.9, 1),
+      patioLounge:  P(-3.7, 6.35, Y1 + 1.10, -PI / 2, -0.04, -2.9, 6.35, 1),
+      foreSofaP:    P(-2.4, -6.1, Y1 + 1.08, -PI / 2, -0.03, -1.5, -6.1, 1),
+      foreSofaS:    P(2.4, -6.1, Y1 + 1.08, PI / 2, -0.03, 1.5, -6.1, 1),
+      sunPad:       P(0.62, -7.6, Y1 + 0.78, 0, 0.1, 0, -6.6, 1),
+      // Below deck
+      bedSit:       P(-3.86, -1.99, Y0 + 1.18, PI, -0.18, -3.03, -0.7, 0),
+      bedLie:       P(-3.86, -2.12, Y0 + 0.88, PI, -0.06, -3.03, -0.7, 0),
+      bedSit2:      P(1.75, -6.3, Y0 + 1.22, PI, -0.16, 0.5, -5.2, 0),
+      bedLie2:      P(1.75, -6.42, Y0 + 0.94, PI, -0.05, 0.5, -5.2, 0),
+      suiteSofa:    P(-3.9, -4.85, Y0 + 1.10, -PI / 2, -0.03, -2.9, -4.4, 0),
+      cinemaSofa:   P(2.83, 0.05, Y0 + 1.10, 0, 0.0, 2.8, -0.95, 0),
+      nookBench:    P(-3.55, 3.95, Y0 + 1.10, -PI / 2, -0.04, -2.5, 3.6, 0),
     };
     const p = poses[kind];
     if (!p) return false;
@@ -1401,7 +1432,7 @@ export class PlayerController {
     this.floorLevel = p.floor || 0;
     this.localPos.set(p.x, floorY_(p.floor || 0), p.z);
     if (this.interior.setRestBlanket) this.interior.setRestBlanket(kind === 'bedSit' || kind === 'bedLie');
-    if (this.interior.setTvOn) this.interior.setTvOn(kind === 'tvSofa');
+    if (this.interior.setTvOn) this.interior.setTvOn(kind === 'tvSofa' || kind === 'cinemaSofa');
     return true;
   }
 
@@ -1424,9 +1455,9 @@ export class PlayerController {
 
     if (this.mode === 'swimming') {
       const ladderPts = [
-        new THREE.Vector3(0.76, 1.1, 4.72),
-        new THREE.Vector3(1.54, 1.1, 4.65),
-        new THREE.Vector3(-1.54, 1.1, 4.65),
+        new THREE.Vector3(0.75, 1.1, HULL.sternZ + 0.2),
+        new THREE.Vector3(-2.6, 1.1, HULL.sternZ),
+        new THREE.Vector3(3.2, 1.1, HULL.sternZ),
       ];
       for (const lp of ladderPts) {
         this.tank.group.localToWorld(lp);
@@ -1439,12 +1470,12 @@ export class PlayerController {
 
     if (this.mode === 'outside') {
       // Check re-boarding tank at rear steps
-      const rearDoorWorld = this._tmpVec1.set(0, 1.2, 6.2);
+      const rearDoorWorld = this._tmpVec1.set(0, 1.2, HULL.sternZ + 0.5);
       this.tank.group.localToWorld(rearDoorWorld);
       if (rearDoorWorld.distanceTo(this.worldPos) < 3.6) {
         return { type: 'board_tank', prompt: 'E: Board IRONHEARTH Tank' };
       }
-      const sideLadderWorld = this._tmpVec1.set(1.97 * BODY_SCALE_X, 1.2, 3.78);
+      const sideLadderWorld = this._tmpVec1.set(HULL.halfX, 1.2, 3.78);
       this.tank.group.localToWorld(sideLadderWorld);
       if (sideLadderWorld.distanceTo(this.worldPos) < 2.6) {
         return { type: 'roof_side_up', prompt: 'E: Climb the side ladder to the roof' };
@@ -1457,13 +1488,13 @@ export class PlayerController {
 
     if (this.rest) {
       // r20: allow reaching the driver-side vintage cab radio while sitting in the driver's seat
-      if (this.rest.kind === 'seat') {
+      if (this.rest.kind === 'seat' || this.rest.kind === 'helmSeat') {
         const eyeLocal = this._tmpVec1.set(this.localPos.x, this.rest.eyeY, this.localPos.z);
         this._tmpEuler.set(this.pitch, this.yaw, 0, 'YXZ');
         const lookLocal = this._tmpVec2.set(0, 0, -1).applyEuler(this._tmpEuler);
         const toItem = this._tmpVec3;
         for (const item of this.interior.interactables) {
-          if (item.type !== 'cab_radio') continue;
+          if (item.type !== (this.rest.kind === 'seat' ? 'cab_radio' : 'lever')) continue;
           const dist = eyeLocal.distanceTo(item.pos);
           if (dist > item.radius) continue;
           toItem.subVectors(item.pos, eyeLocal).normalize();
@@ -1483,8 +1514,20 @@ export class PlayerController {
         roofLounger: 'Relaxing on the flybridge sun lounger  |  E or W A S D: Stand up',
         bedSit: 'Sitting up in Master Bedroom  |  E: Lie down  |  Z: Sleep 4h  |  W A S D: Get up',
         bedLie: 'Lying in Master Bedroom  |  E: Sit up  |  Z: Sleep 4h  |  W A S D: Get up',
-        bedSit2: 'Sitting up in Second Bedroom  |  E: Lie down  |  Z: Sleep 4h  |  W A S D: Get up',
-        bedLie2: 'Lying in Second Bedroom  |  E: Sit up  |  Z: Sleep 4h  |  W A S D: Get up',
+        bridgeSofa: 'Relaxing on the bridge sofa  |  E or W A S D: Stand up',
+        roofLounger2: 'Relaxing on the flybridge sun lounger  |  E or W A S D: Stand up',
+        hotTub: 'Soaking in the hot tub  |  E or W A S D: Get out',
+        dinette: 'Sitting at the dinette by the window  |  E or W A S D: Stand up',
+        helmSeat: 'At the indoor helm, out of the weather  |  Look at the throttle + E: Start / Stop  |  W A S D: Stand up',
+        patioLounge: 'Relaxing in the aft deck lounge  |  E or W A S D: Stand up',
+        foreSofaP: 'Relaxing in the foredeck lounge  |  E or W A S D: Stand up',
+        foreSofaS: 'Relaxing in the foredeck lounge  |  E or W A S D: Stand up',
+        sunPad: 'Sunbathing on the bow  |  E or W A S D: Get up',
+        suiteSofa: 'Relaxing in the grand suite lounge  |  E or W A S D: Stand up',
+        cinemaSofa: 'Watching a film in the entertainment room  |  E or W A S D: Stand up',
+        nookBench: 'Curled up in the reading nook  |  E or W A S D: Stand up',
+        bedSit2: 'Sitting up in Grand Suite  |  E: Lie down  |  Z: Sleep 4h  |  W A S D: Get up',
+        bedLie2: 'Lying in Grand Suite  |  E: Sit up  |  Z: Sleep 4h  |  W A S D: Get up',
       };
       return { type: 'rest', prompt: prompts[this.rest.kind] };
     }

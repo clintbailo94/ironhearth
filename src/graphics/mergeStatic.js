@@ -8,7 +8,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 function getMaterialMergeKey(mat) {
   if (!mat || Array.isArray(mat)) return null;
   // Don't merge custom shaders or animated/canvas textures
-  if (mat.isShaderMaterial || mat.onBeforeCompile) return `uid:${mat.uuid}`;
+  if (mat.isShaderMaterial || mat.userData?.unique || Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile')) return `uid:${mat.uuid}`;
   if (mat.map && mat.map.isCanvasTexture && mat.map.image && mat.map.image.tagName === 'CANVAS') {
     // Only share if it's a static procedural texture (same texture uuid)
   }
@@ -30,6 +30,11 @@ function getMaterialMergeKey(mat) {
     mat.roughnessMap ? mat.roughnessMap.uuid : '',
     mat.bumpMap ? mat.bumpMap.uuid : '',
     mat.transmission ? mat.transmission.toFixed(2) : '',
+    mat.emissiveMap ? mat.emissiveMap.uuid : '',
+    mat.polygonOffset ? `po${mat.polygonOffsetFactor},${mat.polygonOffsetUnits}` : '',
+    mat.clearcoat ?? '', mat.clearcoatRoughness ?? '', mat.reflectivity ?? '', mat.envMapIntensity ?? '',
+    mat.normalScale ? `${mat.normalScale.x},${mat.normalScale.y}` : '',
+    mat.alphaTest ?? 0, mat.fog === false ? 0 : 1,
   ];
   return parts.join('|');
 }

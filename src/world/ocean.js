@@ -135,7 +135,8 @@ const FRAG = /* glsl */ `
     // r27c: exact 3D boat-local hull cutout — ONLY active while camera is inside the boat (invisible from outside!)
     if (uHullCut > 0.5) {
       vec3 lp = (uInvTankMat * vec4(vWorld, 1.0)).xyz;
-      if (abs(lp.x) < 2.23 && lp.z > -1.70 && lp.z < 3.82 && lp.y > -4.0 && lp.y < 4.65) discard;
+      if (abs(lp.x) < 4.58 && lp.z > -7.05 && lp.z < 8.6 && lp.y > -5.0 && lp.y < 4.9) discard;
+      if (abs(lp.x) < 2.1 && lp.z > -9.6 && lp.z < -7.0 && lp.y > 1.8 && lp.y < 4.9) discard;
     }
     vec3 N = normalize(vNormal);
     vec2 uv1 = vWorld.xz * 0.045 + uTime * vec2(0.021, 0.014);
@@ -194,16 +195,17 @@ const FRAG = /* glsl */ `
     vec2 rel = vWorld.xz - uTank.xz;
     float along = dot(rel, uTankFwd);
     float signedSide = rel.x * uTankFwd.y - rel.y * uTankFwd.x;
-    float sideP = abs(signedSide - 1.54);
-    float sideS = abs(signedSide + 1.54);
-    float sideH = min(sideP, sideS);
-    float e = (sideH * sideH) / 2.4 + (along * along) / 36.0;
+    // r29: one foam ring round the 9 m wide hull, and a wake off each side of the stern
+    float sideP = abs(signedSide - 3.3);
+    float sideS = abs(signedSide + 3.3);
+    float sideH = max(abs(signedSide) - 2.7, 0.0);
+    float e = (sideH * sideH) / 6.2 + (along * along) / 128.0;
     float fh = foamNoiseHull(vWorld.xz);
     float ew = e + (fh - 0.5) * 0.5 + n1.y * 0.2;
     float ring = smoothstep(0.45, 0.62, ew) * (1.0 - smoothstep(0.7, 1.08, ew));
-    float hull = ring * smoothstep(0.42, 0.8, fh + n2.x * 0.4) * (0.3 + 0.65 * smoothstep(-2.0, 7.5, along));
-    float wakeP = smoothstep(5.5, 58.0, -along) * (1.0 - smoothstep(0.0, 0.55 + abs(along) * 0.14, sideP));
-    float wakeS = smoothstep(5.5, 58.0, -along) * (1.0 - smoothstep(0.0, 0.55 + abs(along) * 0.14, sideS));
+    float hull = ring * smoothstep(0.42, 0.8, fh + n2.x * 0.4) * (0.3 + 0.65 * smoothstep(-2.0, 11.0, along));
+    float wakeP = smoothstep(9.5, 66.0, -along) * (1.0 - smoothstep(0.0, 0.55 + abs(along) * 0.14, sideP));
+    float wakeS = smoothstep(9.5, 66.0, -along) * (1.0 - smoothstep(0.0, 0.55 + abs(along) * 0.14, sideS));
     float wake = max(wakeP, wakeS) * (1.0 - smoothstep(38.0, 115.0, -along));
     float churn = clamp(hull * (0.32 + uTankSpeed * 0.35) + wake * uTankSpeed * 0.4 * smoothstep(0.35, 0.8, fh), 0.0, 1.0);
     float foam = clamp(crest * (0.35 + foamNoise * 0.9) + churn * (0.4 + foamNoise), 0.0, 1.0);
@@ -233,11 +235,19 @@ const SKY_FRAG = /* glsl */ `
   uniform float uYaw;
   uniform vec3 uFogColor;
   varying vec3 vDir;
+  // r29 (owner #2): the night storm photo has a few real stars in a gap in the cloud; keep the darkest of five samples so they vanish
+  vec3 nightCloud(sampler2D t, vec2 uv) {
+    vec2 d = vec2(0.0016, 0.0032);
+    vec3 c = texture2D(t, uv).rgb;
+    c = min(c, texture2D(t, uv + vec2(d.x, 0.0)).rgb); c = min(c, texture2D(t, uv - vec2(d.x, 0.0)).rgb);
+    c = min(c, texture2D(t, uv + vec2(0.0, d.y)).rgb); c = min(c, texture2D(t, uv - vec2(0.0, d.y)).rgb);
+    return c;
+  }
   void main() {
     vec3 r = normalize(vDir);
     float a = atan(r.z, r.x) + uYaw;
     vec2 uv = vec2(a * 0.15915494 + 0.5, 1.0 - acos(clamp(r.y, -1.0, 1.0)) * 0.31830989);
-    vec3 col = mix(texture2D(tSkyDay, uv).rgb, texture2D(tSkyNight, uv).rgb, uNight) * uSkyBright;
+    vec3 col = mix(texture2D(tSkyDay, uv).rgb, nightCloud(tSkyNight, uv), uNight) * uSkyBright;
     col += vec3(0.55, 0.7, 1.0) * uFlash * 0.5;
     col *= uGain;
     // melt into the fog at the horizon

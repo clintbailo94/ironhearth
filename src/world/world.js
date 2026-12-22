@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { hash2 } from './noise.js?v=20261217133650';
+import { hash2 } from './noise.js?v=20261222120933';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const THEMES = [
@@ -1626,11 +1626,11 @@ export class WorldSystem {
     if (this.isInside) {
       // r28 (owner #1/#2): In Clear / Summer / Sunrise / Sunset daytime the cabin is flooded with
       // strong natural daylight (matching outside) instead of the dim r25 cabin look.
-      const bClear = isBrightOpen ? dayFactor : 0;
+      const bClear = isBrightOpen || weather.current === 'heatwave' ? dayFactor : 0; // r29: lamps are off by day now, so daylight alone has to light every room
       if (this.isBelowDeck) {
         if (bClear > 0.01) {
           this.sun.intensity = dayFactor * 0.55 * sunMult + flash * 0.30;
-          this.ambient.intensity = 0.02 + bClear * 0.30 + flash * 0.12;
+          this.ambient.intensity = 0.02 + bClear * 2.5 + flash * 0.12;
         } else {
           // Other weathers / night: faint directional daylight through round portholes, very low flat ambient
           this.sun.intensity = dayFactor * 0.05 * sunMult + flash * 0.30;
@@ -1639,7 +1639,7 @@ export class WorldSystem {
       } else {
         if (bClear > 0.01) {
           this.sun.intensity = dayFactor * (isGolden ? 1.0 : 0.95) * sunMult + flash * 0.55;
-          this.ambient.intensity = 0.02 + bClear * 0.38 + flash * 0.18;
+          this.ambient.intensity = 0.02 + bClear * 3.0 + flash * 0.18;
         } else {
           // Main deck saloon: directional sunlight through framed windows, low flat ambient so corners stay cozy
           this.sun.intensity = dayFactor * 0.24 * sunMult + flash * 0.55;
@@ -1651,8 +1651,8 @@ export class WorldSystem {
       let ambI = 0.020 + nightDark * (isSummer ? 0.88 : isClear ? 0.78 : 0.72) + flash * 0.75;
       // r28 (owner #5): tone down the very bright/glowy open-air bridge in bright weather
       if (this.isOnBridge && dayFactor > 0.08) {
-        sunI *= 0.42;
-        ambI *= 0.40;
+        sunI *= 0.52;
+        ambI *= 0.56;
       }
       this.sun.intensity = sunI;
       this.ambient.intensity = ambI;
@@ -1670,12 +1670,35 @@ export class WorldSystem {
         this.ambient.groundColor.multiplyScalar(0.06 + nightDark * 1.88);
       }
     }
+    // r29: daylight bouncing round a cream-walled cabin is soft and warm, not sea-green
+    if (this.isInside && dayFactor > 0.01 && (isBrightOpen || weather.current === 'heatwave')) {
+      this.ambient.color.setHex(isGolden ? 0xffe6cc : 0xfff8ee);
+      this.ambient.groundColor.setHex(0xb9a78e);
+    }
+    // r29: lamplight bouncing off the walls, so a lit room is cosy instead of black between the lamps
+    else if (this.isInside) {
+      const lamp = (this.roomLampLevel == null ? 1 : this.roomLampLevel);
+      this.ambient.intensity += lamp * 1.5;
+      this.ambient.color.lerp(this._tmpColor3.setHex(0xffdcb4), lamp * 0.85);
+      this.ambient.groundColor.lerp(this._tmpColor3.setHex(0x9a7a56), lamp * 0.85);
+    }
+    // r29: ease the light when stepping through a door on to the open deck, so it does not jump
+    if (flash > 0.02 || this._sunEase == null || dt > 0.2) { this._sunEase = this.sun.intensity; this._ambEase = this.ambient.intensity; }
+    else {
+      const k = 1 - Math.exp(-dt * 7);
+      this._sunEase += (this.sun.intensity - this._sunEase) * k; this.sun.intensity = this._sunEase;
+      this._ambEase += (this.ambient.intensity - this._ambEase) * k; this.ambient.intensity = this._ambEase;
+    }
 
     // Stars & Polar Aurora Borealis at night (crisp starry sky on clear/summer nights!)
     const nightFactor = THREE.MathUtils.clamp(1 - dayFactor * 1.4, 0, 1);
-    this.starMat.opacity = nightFactor * (isBrightClear ? 1.0 : 0.92);
+    // r29 (owner #2): stars only when the sky is actually open. Any rain, storm, snow or fog hides them completely.
+    const openSky = (isBrightClear || isGolden) && !(weather.transition && weather.transition.active) && !(weather.rainStreakIntensity > 0.03);
+    this._starFade = this._starFade == null ? (openSky ? 1 : 0) : openSky ? Math.min(1, this._starFade + dt * 0.4) : 0;
+    this.starMat.opacity = nightFactor * this._starFade * (isBrightClear ? 1.0 : 0.92);
+    this.stars.visible = this.starMat.opacity > 0.004;
 
-    const showAurora = (this.activeTheme === 'polar' || forceAurora) && nightFactor > 0.15;
+    const showAurora = (this.activeTheme === 'polar' || forceAurora) && nightFactor > 0.15 && openSky;
     for (const r of this.auroraRibbons) {
       r.mat.opacity = showAurora ? nightFactor * (0.68 + Math.sin(t * 0.7 + r.phase) * 0.18) : 0;
       if (showAurora) {
@@ -1698,7 +1721,7 @@ export class WorldSystem {
         m.t = (m.t + dt * 0.8) % 3.0;
         const p = m.t / 3.0;
         m.mesh.position.set(-120 + p * 260, 115 - p * 85, -150);
-        m.mesh.material.opacity = nightFactor * Math.sin(p * Math.PI) * 0.9;
+        m.mesh.material.opacity = nightFactor * this._starFade * Math.sin(p * Math.PI) * 0.9;
       }
     } else {
       for (const m of this.meteors) m.mesh.material.opacity = 0;

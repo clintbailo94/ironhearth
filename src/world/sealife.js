@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { SEA_LEVEL } from './ocean.js?v=20261217133650';
-import { makePuffSprite } from '../tank/tank.js?v=20261217133650';
+import { SEA_LEVEL } from './ocean.js?v=20261222120933';
+import { makePuffSprite } from '../tank/tank.js?v=20261222120933';
 
 // Rare animated marine wildlife for the sea-based Ironhearth catamaran.
 // Species: shark, whale, dolphins, manta, turtle.
@@ -412,7 +412,7 @@ export class SeaLifeSystem {
 
     if (kind === 'dolphins') {
       const count = 2 + (Math.random() < 0.5 ? 1 : 0);
-      const baseDist = 14 + Math.random() * 14;
+      const baseDist = 19 + Math.random() * 14;
       const baseAhead = 10 + Math.random() * 12;
       for (let i = 0; i < count; i++) {
         const mesh = this._buildDolphin();
@@ -438,7 +438,7 @@ export class SeaLifeSystem {
     }
 
     let mesh;
-    let dist = 16 + Math.random() * 18;
+    let dist = 21 + Math.random() * 18;
     let ahead = 14 + Math.random() * 16;
     let speed = 2.6;
     let life = 34 + Math.random() * 12;
@@ -447,7 +447,7 @@ export class SeaLifeSystem {
 
     if (kind === 'shark') {
       mesh = this._buildShark();
-      dist = 13 + Math.random() * 16;
+      dist = 19 + Math.random() * 16;
       ahead = 12 + Math.random() * 14;
       speed = 2.8;
       depthOffset = -0.34; // dorsal fin cuts cleanly above water!
@@ -462,14 +462,14 @@ export class SeaLifeSystem {
       msg = `A humpback whale surfaces in the distance to ${side < 0 ? 'port' : 'starboard'}, sending up a plume of mist.`;
     } else if (kind === 'manta') {
       mesh = this._buildManta();
-      dist = 11 + Math.random() * 12;
+      dist = 17 + Math.random() * 12;
       ahead = 10 + Math.random() * 10;
       speed = 2.1;
       depthOffset = -0.28;
       msg = `A giant manta ray glides gracefully past the ${side < 0 ? 'port' : 'starboard'} hull.`;
     } else {
       mesh = this._buildTurtle();
-      dist = 10 + Math.random() * 10;
+      dist = 16 + Math.random() * 10;
       ahead = 10 + Math.random() * 10;
       speed = 1.3;
       depthOffset = -0.06;

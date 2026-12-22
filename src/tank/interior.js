@@ -1,44 +1,23 @@
-import { BODY_SCALE_X } from './dims.js?v=20261217133650';
+import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, roomAt, isIndoorSpot } from './dims.js?v=20261222120933';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261217133650';
-import { makePuffSprite } from './tank.js?v=20261217133650';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261222120933';
+import { makePuffSprite } from './tank.js?v=20261222120933';
+import { buildLayout } from './interior-layout.js?v=20261222120933';
 
-const CROP_NAMES = ['Fresh Herbs & Greens', 'Cherry Tomatoes & Basil'];
-export const LOWER_FLOOR_Y = 0.65; // Level 0: Below Deck (Master Bedroom, Storage & Provisions, En-Suite Wet Room)
-export const UPPER_FLOOR_Y = 2.55; // Level 1: Main Deck (Carpeted Saloon Lounge, Galley & Covered Aft Cockpit)
-export const ROOF_Y = 4.65;        // Level 2: Roofless Open-Air Bridge & Flybridge Deck
-export const HALL_HALF_X = 0.50;   // Narrowed below-deck hallway (0.94m clear between 0.06m walls at +-0.50)
-
-// Single source of truth for walkable staircases & floor/ceiling openings (r27c: +20% wider marine companionways!)
-export const STAIRCASES = [
-  {
-    id: 'hullToMain',
-    fromFloor: 0,
-    toFloor: 1,
-    axis: 'x',
-    minZ: -1.62,
-    maxZ: -1.07,
-    xBottom: 0.52,
-    xTop: -0.18,
-    yBottom: LOWER_FLOOR_Y,
-    yTop: UPPER_FLOOR_Y,
-  },
-  {
-    id: 'mainToBridge',
-    fromFloor: 1,
-    toFloor: 2,
-    axis: 'z',
-    minX: -1.58,
-    maxX: -1.05,
-    zBottom: 0.80,
-    zTop: 1.66,
-    yBottom: UPPER_FLOOR_Y,
-    yTop: ROOF_Y,
-  },
+// Which rooms are joined, and by which door (no door = always open)
+const ROOM_LINKS = [
+  ['bedroom', 'hallway', 'door_bedroom'], ['wetroom', 'hallway', 'door_wetroom'], ['storage', 'hallway', 'door_storage'],
+  ['cinema', 'hallway', 'door_cinema'], ['suite', 'hallway', 'door_suite'], ['engine', 'hallway', 'door_engine'],
+  ['hallway', 'saloon'], ['saloon', 'cockpit', 'door_cockpit'], ['saloon', 'foredeck', 'door_foredeck'],
+  ['saloon', 'bridge', 'door_bridge_hatch'], ['cockpit', 'sidedeck'], ['foredeck', 'sidedeck'],
+  ['cockpit', 'outside'], ['bridge', 'outside'], ['foredeck', 'outside'],
 ];
 
+const CROP_NAMES = ['Fresh Herbs & Greens', 'Cherry Tomatoes & Basil'];
+export { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES };
+
 // Rich procedural patterned canvas textures for cosy homey interiors
-function makeHerringboneCarpetTex(baseHex, accentHex, repeatX = 5, repeatY = 5) {
+export function makeHerringboneCarpetTex(baseHex, accentHex, repeatX = 5, repeatY = 5) {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const ctx = c.getContext('2d');
@@ -66,7 +45,7 @@ function makeHerringboneCarpetTex(baseHex, accentHex, repeatX = 5, repeatY = 5) 
   return tex;
 }
 
-function makeStripedWallTex() {
+export function makeStripedWallTex() {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const ctx = c.getContext('2d');
@@ -83,7 +62,7 @@ function makeStripedWallTex() {
   return tex;
 }
 
-function makeQuiltTex(baseHex, stitchHex) {
+export function makeQuiltTex(baseHex, stitchHex) {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const ctx = c.getContext('2d');
@@ -102,7 +81,7 @@ function makeQuiltTex(baseHex, stitchHex) {
   return tex;
 }
 
-function makePaintingTex(skyTop, skyBot, seaCol, sunCol) {
+export function makePaintingTex(skyTop, skyBot, seaCol, sunCol) {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 96;
   const ctx = c.getContext('2d');
@@ -118,7 +97,7 @@ function makePaintingTex(skyTop, skyBot, seaCol, sunCol) {
   return tex;
 }
 
-function makeCrateLabelTex(title, bgHex = '#d6c29f', fgHex = '#2c1f14', sub = 'PROVISIONS') {
+export function makeCrateLabelTex(title, bgHex = '#d6c29f', fgHex = '#2c1f14', sub = 'PROVISIONS') {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 64;
   const ctx = c.getContext('2d');
@@ -137,6 +116,8 @@ function makeCrateLabelTex(title, bgHex = '#d6c29f', fgHex = '#2c1f14', sub = 'P
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+const OUTSIDE_LAMPS = { saloon: 5, cockpit: 1.8, foredeck: 1.8, bridge: 1.5 };
 
 export class TankInterior {
   constructor(tankGroup, textures) {
@@ -171,6 +152,7 @@ export class TankInterior {
     this.parasolCanopy = null;
     this._parasolOpen = 1;
     this.practicalLights = [];
+    this.roomLampLevel = 1;
     this._softGlowMats = [];
     this.cabRadioOn = false;
     this.cabRadioDialMat = null;
@@ -185,6 +167,11 @@ export class TankInterior {
     this.portholeShutters = [];
     this.restBlanketMesh = null;
     this.isInside = true;
+    this.levers = [];
+    this.wheels = [];
+    this.flames = [];
+    this.accents = [];      // LED strips and downlights that dim together with the lamps
+    this._accentLevel = 1;
     this.quality = 'medium';
 
     const overlayMat = (opts) => new THREE.MeshStandardMaterial({
@@ -319,20 +306,8 @@ export class TankInterior {
     this.mapTex.colorSpace = THREE.SRGBColorSpace;
     this._drawSeaChart(0, 0);
 
-    this._buildStructureWithRealStairwells();
-    this._withLowerDeck(() => this._buildBelowDeckRooms());
-    this._buildMainDeckGalleyAndSaloon();
-    this._buildAftCockpit();
-    this._buildRooflessOpenBridge();
-    this._buildLighting();
-
-    if (BODY_SCALE_X !== 1) {
-      this.group.scale.x = BODY_SCALE_X;
-      this.shellGroup.scale.x = BODY_SCALE_X;
-      for (const c of this.colliders) { c.minX *= BODY_SCALE_X; c.maxX *= BODY_SCALE_X; }
-      for (const it of this.interactables) { it.pos.x *= BODY_SCALE_X; }
-    }
-
+    buildLayout(this);
+    this._initLightPool();
     this._mergeStaticInterior();
   }
 
@@ -419,11 +394,14 @@ export class TankInterior {
     return m;
   }
 
-  _addFloorWithHole(x0, x1, z0, z1, hx0, hx1, hz0, hz1, yCenter, thickness, mat) {
+  _addFloorWithHole(x0, x1, z0, z1, hx0, hx1, hz0, hz1, yCenter, thickness, mat, tile = 0) {
     const addRect = (ax0, ax1, az0, az1) => {
       const w = ax1 - ax0;
       const d = az1 - az0;
-      if (w > 0.02 && d > 0.02) this._addBox(w, thickness, d, mat, (ax0 + ax1) * 0.5, yCenter, (az0 + az1) * 0.5, false);
+      if (w <= 0.02 || d <= 0.02) return;
+      const cx = (ax0 + ax1) * 0.5, cz = (az0 + az1) * 0.5;
+      const m = this._addBox(w, thickness, d, mat, cx, yCenter, cz, false);
+      if (tile) { const p = m.geometry.attributes.position, uv = m.geometry.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + cx) / tile, (p.getZ(i) + cz) / tile); }
     };
     addRect(x0, x1, z0, hz0);
     addRect(x0, x1, hz1, z1);
@@ -774,7 +752,7 @@ export class TankInterior {
     const pos = geo.attributes.position;
     const uv = geo.attributes.uv;
     for (let i = 0; i < pos.count; i++) {
-      uv.setXY(i, (pos.getZ(i) - z0) / (z1 - z0), (pos.getY(i) - y0) / (y1 - y0));
+      uv.setXY(i, (pos.getZ(i) - z0) / 4.4, (pos.getY(i) - y0) / 2);
     }
     uv.needsUpdate = true;
     const mesh = new THREE.Mesh(geo, this._mats.creamWall);
@@ -980,7 +958,7 @@ export class TankInterior {
     });
   }
 
-  _addWarmPendant(x, y, z, intensity = 1.65, distance = 5.4, roomId = 'saloon', label = 'Cabin') {
+  _addWarmPendant(x, y, z, intensity = 1.65, distance = 5.4, roomId = 'saloon', label = 'Cabin', color = 0xffbd6b) {
     const grp = new THREE.Group();
     grp.position.set(x, y, z);
     const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.02, 12), this._mats.brass);
@@ -1001,10 +979,8 @@ export class TankInterior {
     this.group.add(grp);
 
     // Lowered below shade with decay=2.0 for natural warm cabin falloff & darker corners (no blown-out ceiling blob!)
-    const light = new THREE.PointLight(0xffbd6b, intensity, distance, 2.0);
-    light.position.set(x, y - 0.32, z);
-    this.group.add(light);
-    this.practicalLights.push({ light, bulbMat, baseIntensity: intensity, on: true, roomId, label, pos: light.position.clone() });
+    const light = this._fixture(x, y - 0.32, z, intensity, distance, color);
+    this.practicalLights.push({ light, bulbMat, baseIntensity: light.intensity, on: true, roomId, label, pos: light.position.clone() });
     return light;
   }
 
@@ -1018,261 +994,111 @@ export class TankInterior {
     shade.position.set(x, y + 0.055, z);
     shade.userData.noMerge = true;
     this.group.add(shade);
-    const light = new THREE.PointLight(0xffbd6b, intensity, distance, 2.0);
-    light.position.set(x + (x < 0 ? 0.22 : -0.22), y + 0.055, z);
-    this.group.add(light);
-    this.practicalLights.push({ light, bulbMat, baseIntensity: intensity, on: true, roomId, label, pos: light.position.clone() });
+    const light = this._fixture(x + (x < 0 ? 0.22 : -0.22), y + 0.055, z, intensity, distance);
+    this.practicalLights.push({ light, bulbMat, baseIntensity: light.intensity, on: true, roomId, label, pos: light.position.clone() });
     return light;
   }
 
-  _buildStructureWithRealStairwells() {
-    const Y0 = LOWER_FLOOR_Y; // 0.65 (Below Deck, 1.80m headroom)
-    const Y1 = UPPER_FLOOR_Y; // 2.55 (Main Deck, 2.00m headroom)
-    const Y2 = ROOF_Y;        // 4.65 (Roofless Open-Air Bridge!)
-    const HX = HALL_HALF_X;   // 0.50 -> clear hallway width 0.94m between 0.06m walls
-
-    // =========================================================================
-    // LEVEL 0: BELOW-DECK CARPETED QUARTERS + ROUND BRASS PORTHOLES + NARROW HALLWAY
-    // =========================================================================
-    this._withLowerDeck(() => {
-    const h0 = Y1 - 0.10 - Y0; // 1.80m
-    const mid0 = Y0 + h0 * 0.5;
-    // Patterned plush CARPET floor across the entire below-deck living space
-    this._addBox(4.46, 0.08, 3.54, this._mats.indoorCarpet, 0, Y0 - 0.04, 0.10, false);
-    // Lower ceiling WITH REAL OPEN STAIRWELL HOLE #1 against forward wall (r27c: +20% wider: X:-0.20..+0.80, Z:-1.62..-1.07)
-    this._addFloorWithHole(-2.23, 2.23, -1.67, 1.87, -0.20, 0.80, -1.62, -1.07, 2.43, 0.03, this._mats.warmCeiling);
-
-    // Fore & Aft solid bulkheads
-    this._addBox(4.46, h0, 0.09, this._mats.creamWall, 0, mid0, -1.66, true);
-    this._addBox(4.46, h0, 0.09, this._mats.creamWall, 0, mid0, 1.86, true);
-
-    // Port & Starboard hull walls WITH REAL CIRCULAR PORTHOLES (0.40m diameter, 3 per side)
-    const portPortholes = [-1.05, -0.15, 1.30];
-    const stbdPortholes = [-1.05, 0.05, 1.15];
-    this._addPortholeWall(-2.23, -1.67, 1.87, Y0, Y0 + h0, portPortholes, 1.72, 0.20, 0.09);
-    this._addPortholeWall(2.23, -1.67, 1.87, Y0, Y0 + h0, stbdPortholes, 1.72, 0.20, 0.09);
-    for (let i = 0; i < portPortholes.length; i++) {
-      this._addPorthole(`Port Porthole ${i + 1}`, -2.23, 1.72, portPortholes[i], 0.20, -1);
-    }
-    for (let i = 0; i < stbdPortholes.length; i++) {
-      this._addPorthole(`Starboard Porthole ${i + 1}`, 2.23, 1.72, stbdPortholes[i], 0.20, 1);
-    }
-
-    // Narrowed below-deck hallway partitions at X = -0.50 and X = +0.50 (0.06m thick -> 0.94m clear, 100% free of stairs!)
-    // r27c: Master Bedroom (Z: -1.62..+0.60) fits ~2.0m double bed + walkable side aisle; Bedroom doorway Z: 0.00..+0.54 (0.54m clear)
-    // Port Wet Room (Z: +0.63..+1.86); Wet Room doorway Z: +0.68..+1.24 (0.56m clear)
-    this._addBox(0.06, h0, 1.66, this._mats.creamWall, -HX, mid0, -0.83, true); // Z: -1.66..0.00
-    this._addBox(0.06, h0, 0.14, this._mats.creamWall, -HX, mid0, 0.61, true);  // Z: +0.54..+0.68
-    this._addBox(0.06, h0, 0.62, this._mats.creamWall, -HX, mid0, 1.55, true);  // Z: +1.24..+1.86
-    // Dividing wall between Master Bedroom (Z < 0.60) and Wet Room (Z > 0.60)
-    this._addBox(1.70, h0, 0.06, this._mats.creamWall, -1.36, mid0, 0.60, true);
-
-    // Starboard Storage & Provisions Room (Z: -0.60..+1.86); forward Z: -1.66..-0.60 is open stair vestibule!
-    // Storage doorway: Z: +0.10..+0.78 (0.68m clear)
-    this._addBox(0.06, h0, 0.70, this._mats.creamWall, HX, mid0, -0.25, true);  // Z: -0.60..+0.10
-    this._addBox(0.06, h0, 1.08, this._mats.creamWall, HX, mid0, 1.32, true);   // Z: +0.78..+1.86
-    // Dividing bulkhead between Forward Stair Vestibule (Z < -0.60) and Storage & Provisions Room (Z > -0.60)
-    this._addBox(1.73, h0, 0.06, this._mats.creamWall, 1.365, mid0, -0.60, true);
-
-    // Teak door frames (height h0-0.012 & width 0.096 so zero coplanar z-fighting with walls/ceiling/floor!)
-    for (const dz of [0.00, 0.54, 0.68, 1.24]) this._addBox(0.096, h0 - 0.012, 0.04, this._mats.darkTeak, -HX, mid0, dz, false);
-    for (const dz of [0.10, 0.78]) this._addBox(0.096, h0 - 0.012, 0.04, this._mats.darkTeak, HX, mid0, dz, false);
-
-    // 3 Closable Below-Deck Hinged Doors (verified 0 overlap across full swing arc!)
-    this._addHingedDoor('door_bedroom', 'Master Bedroom Door', -HX, Y0, 0.53, 0.52, h0 - 0.08, Math.PI / 2, 1);
-    this._addHingedDoor('door_wetroom', 'Wet Room Door', -HX, Y0, 0.69, 0.54, h0 - 0.08, -Math.PI / 2, -1);
-    this._addHingedDoor('door_storage', 'Storage & Provisions Door', HX, Y0, 0.77, 0.66, h0 - 0.08, Math.PI / 2, -1);
-
-    // REAL WALKABLE TEAK STAIRCASE #1: Below Deck (0.65) -> Main Deck (2.55)
-    // r27c: +20% wider (Z: -1.62..-1.07, X: +0.52 -> -0.18), flush to forward bulkhead, wall grab handle!
-    const steps1 = 8;
-    for (let i = 0; i < steps1; i++) {
-      const f = (i + 0.5) / steps1;
-      const sy = THREE.MathUtils.lerp(Y0, Y1, f);
-      const sx = THREE.MathUtils.lerp(0.52, -0.18, f);
-      this._addBox(0.125, 0.036, 0.44, this._mats.darkTeak, sx, sy, -1.345, false);
-      this._addBox(0.018, 0.010, 0.42, this._mats.brass, sx + 0.056, sy + 0.024, -1.345, false);
-    }
-    for (const sz of [-1.58, -1.11]) {
-      const str = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.10, 0.032), this._mats.darkTeak);
-      str.position.set(0.17, (Y0 + Y1) * 0.5, sz);
-      str.rotation.z = -Math.atan2(Y1 - Y0, 0.70);
-      this.group.add(str);
-    }
-    // Small brass wall grab handle mounted on forward bulkhead beside Staircase #1 (owner #8)
-    const grab1 = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1.35, 8), this._mats.brass);
-    grab1.position.set(0.18, (Y0 + Y1) * 0.5 + 0.78, -1.585);
-    grab1.rotation.z = Math.PI / 2 - Math.atan2(Y1 - Y0, 0.70);
-    this.group.add(grab1);
-    this._addInteractable('hull_stairs_up', 'ladder', 'E: Walk / Climb Up to Main Saloon', 0.68, Y0 + 0.95, -1.345, 1.5, { dir: 'fromHull' });
-    });
-
-    // =========================================================================
-    // LEVEL 1: MAIN DECK (CARPETED SALOON + GALLEY + MULLIONED WINDOWS + AFT COCKPIT)
-    // =========================================================================
-    const h1 = Y2 - 0.10 - Y1; // 2.00m
-    const mid1 = Y1 + h1 * 0.5;
-    // Patterned CARPET floor for Main Saloon & Galley WITH REAL OPEN STAIRWELL HOLE #1 (r27c: +20% wider: X:-0.20..+0.80, Z:-1.62..-1.07)
-    this._addFloorWithHole(-2.23, 2.23, -1.67, 1.87, -0.20, 0.80, -1.62, -1.07, 2.525, 0.05, this._mats.indoorCarpet);
-    // Warm slatted TEAK floor strictly outdoors on the Aft Cockpit (Z: +1.87..+3.84)
-    this._addBox(4.46, 0.07, 1.98, this._mats.teakFloor, 0, Y1 - 0.035, 2.86, false);
-
-    // Main Deck ceiling WITH REAL OPEN STAIRWELL HOLE #2 up to Bridge (r27c: +20% wider: X: -1.60..-1.03, Z: +0.62..+1.68)
-    this._addFloorWithHole(-2.23, 2.23, -1.67, 1.87, -1.60, -1.03, 0.62, 1.68, 4.46, 0.03, this._mats.warmCeiling);
-
-    // Oak ceiling beams (positioned strictly outside Stairwell #2 Z: 0.62..1.68!)
-    for (const bz of [-1.10, -0.30, 0.48]) this._addBox(4.36, 0.055, 0.08, this._mats.darkTeak, 0, 4.415, bz, false);
-
-    // Smaller, realistic framed marine saloon windows WITH vertical mullions & lower sill rail
-    // Forward wall inner lining at Z=-1.635 (d=0.044 -> strictly clear of exterior cabin wall at Z=-1.66, zero z-fighting!)
-    this._addBox(4.40, 0.88, 0.044, this._mats.creamWall, 0, Y1 + 0.44, -1.635, false);
-    this._addBox(4.40, 0.36, 0.044, this._mats.creamWall, 0, Y1 + 1.78, -1.635, false);
-    this._addBox(0.39, 0.72, 0.044, this._mats.creamWall, 0, Y1 + 1.24, -1.635, false);
-    this._addBox(0.58, 0.72, 0.044, this._mats.creamWall, -1.93, Y1 + 1.24, -1.635, false);
-    this._addBox(0.58, 0.72, 0.044, this._mats.creamWall, 1.93, Y1 + 1.24, -1.635, false);
-    this._addBox(4.40, 0.045, 0.14, this._mats.darkTeak, 0, Y1 + 0.88, -1.605, false);
-    this._addWindow('Forward Port Saloon Window', -0.92, Y1 + 1.24, -1.69, 1.45, 0.72, 0, -1, 2);
-    this._addWindow('Forward Starboard Saloon Window', 0.92, Y1 + 1.24, -1.69, 1.45, 0.72, 0, -1, 2);
-    this._addClosableCurtain('curtain_saloon_l', 'Forward Port Curtains', -0.92, Y1 + 1.24, -1.55, 1.45, 0.74, 0);
-    this._addClosableCurtain('curtain_saloon_r', 'Forward Starboard Curtains', 0.92, Y1 + 1.24, -1.55, 1.45, 0.74, 0);
-
-    // Port & Starboard inner walls at X=+-2.195 (w=0.044 -> strictly clear of exterior cabin walls at X=+-2.22, zero z-fighting!)
-    for (const side of [-1, 1]) {
-      const ix = side * 2.195;
-      const wx = side * 2.25;
-      this._addBox(0.044, 0.88, 3.50, this._mats.creamWall, ix, Y1 + 0.44, 0.10, false);
-      this._addBox(0.044, 0.36, 3.50, this._mats.creamWall, ix, Y1 + 1.78, 0.10, false);
-      this._addBox(0.044, 0.72, 0.40, this._mats.creamWall, ix, Y1 + 1.24, -1.47, false);
-      this._addBox(0.044, 0.72, 0.36, this._mats.creamWall, ix, Y1 + 1.24, 0.09, false);
-      this._addBox(0.044, 0.72, 0.42, this._mats.creamWall, ix, Y1 + 1.24, 1.66, false);
-      this._addBox(0.14, 0.045, 3.50, this._mats.darkTeak, side * 2.165, Y1 + 0.88, 0.10, false);
-      const label = side < 0 ? 'Port' : 'Starboard';
-      this._addWindow(`${label} Forward Saloon Window`, wx, Y1 + 1.24, -0.68, 1.18, 0.72, Math.PI / 2, side, 1);
-      this._addWindow(`${label} Aft Saloon Window`, wx, Y1 + 1.24, 0.86, 1.18, 0.72, Math.PI / 2, side, 1);
-    }
-
-    // Aft Saloon Bulkhead + CLOSABLE SLIDING GLASS WEATHER DOOR (seals saloon from storms)
-    this._addBox(1.44, h1, 0.09, this._mats.creamWall, -1.52, mid1, 1.88, true);
-    this._addBox(1.44, h1, 0.09, this._mats.creamWall, 1.52, mid1, 1.88, true);
-    this._addBox(1.64, 0.28, 0.11, this._mats.darkTeak, 0, Y1 + h1 - 0.14, 1.88, false);
-    this._addBox(0.07, h1 - 0.01, 0.11, this._mats.darkMetal, -0.78, mid1, 1.88, false);
-    this._addBox(0.07, h1 - 0.01, 0.11, this._mats.darkMetal, 0.78, mid1, 1.88, false);
-    this._addSlidingWeatherDoor('door_cockpit', 'Aft Weather Door', 0, Y1, 1.88, 1.48, h1 - 0.28);
-
-    // r27 (owner #8) + r27c (+20% wider): Low visual teak toe-coaming lip only + non-trap step-onto-stair rule in player.js
-    this._addBox(1.02, 0.032, 0.032, this._mats.darkTeak, 0.30, Y1 + 0.016, -1.07, false);
-    this._addBox(0.032, 0.032, 0.55, this._mats.darkTeak, 0.80, Y1 + 0.016, -1.345, false);
-    this._addInteractable('saloon_stairs_down', 'ladder', 'E: Walk / Go Downstairs to Below Deck', -0.32, Y1 + 0.85, -1.345, 1.5, { dir: 'toHull' });
-
-    // Built-in Port-Aft Pantry/Storage Locker anchoring Staircase #2 flush against port hull wall (X: -2.18..-1.60, Z: +0.62..+1.80)
-    this._addBox(0.56, 1.42, 1.18, this._mats.darkTeak, -1.89, Y1 + 0.71, 1.21, true);
-    this._registerFurniture('port_aft_pantry', -2.18, -1.60, Y1, Y1 + 1.46, 0.62, 1.80);
-    this._addBox(0.58, 0.04, 1.20, this._mats.teakFloor, -1.89, Y1 + 1.44, 1.21, false);
-
-    // REAL WALKABLE TEAK STAIRCASE #2: Main Deck (2.55) -> Open-Air Bridge (4.65)
-    // r27c: +20% wider (X: -1.58..-1.05, Z: +0.80 -> +1.66), flush to port pantry wall, wall grab handle!
-    const steps2 = 8;
-    for (let i = 0; i < steps2; i++) {
-      const f = (i + 0.5) / steps2;
-      const sy = THREE.MathUtils.lerp(Y1, Y2, f);
-      const sz = THREE.MathUtils.lerp(0.80, 1.66, f);
-      this._addBox(0.44, 0.036, 0.125, this._mats.darkTeak, -1.315, sy, sz, false);
-      this._addBox(0.42, 0.010, 0.018, this._mats.brass, -1.315, sy + 0.024, sz - 0.056, false);
-    }
-    for (const sx of [-1.55, -1.08]) {
-      const str = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.10, 2.26), this._mats.darkTeak);
-      str.position.set(sx, (Y1 + Y2) * 0.5, 1.23);
-      str.rotation.x = -Math.atan2(Y2 - Y1, 0.86);
-      this.group.add(str);
-    }
-    // Small brass wall grab handle mounted on port pantry wall beside Staircase #2 (owner #8)
-    const grab2 = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1.35, 8), this._mats.brass);
-    grab2.position.set(-1.585, (Y1 + Y2) * 0.5 + 0.65, 1.23);
-    grab2.rotation.x = Math.PI / 2 - Math.atan2(Y2 - Y1, 0.86);
-    this.group.add(grab2);
-    this._addInteractable('ladder_up', 'ladder', 'E: Walk / Climb Up to Open-Air Bridge', -1.315, Y1 + 0.95, 0.66, 1.5, { dir: 'up' });
-
-    // =========================================================================
-    // LEVEL 2: ROOFLESS OPEN-AIR BRIDGE & FLYBRIDGE (Y2 = 4.65 — NO ROOF SLAB!)
-    // =========================================================================
-    // Continuous slatted teak open-air deck WITH +20% WIDER STAIRWELL HOLE #2 (X: -1.60..-1.03, Z: +0.62..+1.68)
-    this._addFloorWithHole(-1.62, 1.62, -1.50, 3.00, -1.60, -1.03, 0.62, 1.68, 4.625, 0.05, this._mats.teakFloor);
-
-    // r27 (owner #1) + r27c: WEATHERPROOF HINGED BRIDGE STAIR HATCH / DOOR (scaled to +20% wider stairwell!)
-    // Hinged along port edge X=-1.59 so when OPEN it swings UP 93° against the port bulwark — never blocks stair walk!
-    const hatchPivot = new THREE.Group();
-    hatchPivot.position.set(-1.59, Y2 + 0.025, 1.15);
-    hatchPivot.userData.noMerge = true;
-    const hatchPanelMat = new THREE.MeshStandardMaterial({ color: 0xf0ece3, roughness: 0.38, metalness: 0.12 });
-    const hatchLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.59, 0.055, 1.08), hatchPanelMat);
-    hatchLeaf.position.set(0.295, 0.028, 0);
-    hatchPivot.add(hatchLeaf);
-    const hatchGasket = new THREE.Mesh(new THREE.BoxGeometry(0.61, 0.016, 1.10), this._mats.darkMetal);
-    hatchGasket.position.set(0.295, 0.004, 0);
-    hatchPivot.add(hatchGasket);
-    const hatchWindow = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.062, 0.42), this._mats.darkTeak);
-    hatchWindow.position.set(0.295, 0.032, 0);
-    hatchPivot.add(hatchWindow);
-    const hatchHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.16, 8), this._mats.brass);
-    hatchHandle.rotation.x = Math.PI / 2;
-    hatchHandle.position.set(0.51, 0.072, 0);
-    hatchPivot.add(hatchHandle);
-    const hatchHandleIn = hatchHandle.clone();
-    hatchHandleIn.position.y = -0.022;
-    hatchPivot.add(hatchHandleIn);
-    this.group.add(hatchPivot);
-
-    const hatchCol = {
-      minX: -1.60, maxX: -1.01,
-      minY: Y2 - 0.15, maxY: Y2 + 0.35,
-      minZ: 0.60, maxZ: 1.70,
-      active: false, // starts open when exploring; press E to seal weatherproof!
-    };
-    this.colliders.push(hatchCol);
-    this.doors.door_bridge_hatch = {
-      kind: 'hatch',
-      pivot: hatchPivot,
-      collider: hatchCol,
-      open: true,
-      rotClosed: 0,
-      rotOpen: 1.62, // ~93 degrees straight up against port railing — 100% clear of stairs!
-      curRot: 1.62,
-    };
-    hatchPivot.rotation.z = 1.62;
-    // Interactable from BOTH Bridge deck (floor 2) AND Main Saloon top of stairs (floor 1)!
-    this._addInteractable(
-      'int_bridge_hatch_top', 'door',
-      () => (this.doors.door_bridge_hatch.open ? 'E: Close Weatherproof Bridge Hatch' : 'E: Open Weatherproof Bridge Hatch'),
-      -1.20, Y2 + 0.62, 1.15, 2.0, { name: 'door_bridge_hatch' }
-    );
-    this._addInteractable(
-      'int_bridge_hatch_bot', 'door',
-      () => (this.doors.door_bridge_hatch.open ? 'E: Close Weatherproof Bridge Hatch' : 'E: Open Weatherproof Bridge Hatch'),
-      -1.315, Y1 + 1.55, 1.15, 2.1, { name: 'door_bridge_hatch' }
-    );
-    this._addInteractable('ladder_down', 'ladder', 'E: Walk / Go Downstairs to Main Saloon', -1.315, Y2 + 0.85, 1.80, 1.5, { dir: 'down' });
-
-    // FULL 0.96m Perimeter Safety Railings + Tinted Wind-Dodgers (glass offset 18mm inward so zero z-fighting with posts!)
-    this._addInteriorRailing(-1.60, -0.15, -1.60, 2.98, Y2, 0.96, 4);
-    this._addInteriorRailing(1.60, -0.15, 1.60, 2.98, Y2, 0.96, 4);
-    this._addInteriorRailing(-1.60, 2.98, 1.60, 2.98, Y2, 0.96, 3);
-    this._addBox(0.024, 0.74, 3.06, this._mats.glassPane, -1.58, Y2 + 0.42, 1.42, false);
-    this._addBox(0.024, 0.74, 3.06, this._mats.glassPane, 1.58, Y2 + 0.42, 1.42, false);
-    this._addBox(3.12, 0.74, 0.024, this._mats.glassPane, 0, Y2 + 0.42, 2.96, false);
+  // Knee-high deck lantern
+  _addDeckLamp(x, y, z, intensity, distance, roomId, label) {
+    const M = this._mats;
+    const mk = (g, m, dy) => { const q = new THREE.Mesh(g, m); q.position.set(x, y + dy, z); this.group.add(q); return q; };
+    mk(new THREE.CylinderGeometry(0.075, 0.085, 0.03, 14), M.darkMetal, -0.485);
+    mk(new THREE.CylinderGeometry(0.022, 0.026, 0.4, 10), M.darkMetal, -0.28);
+    mk(new THREE.CylinderGeometry(0.085, 0.07, 0.025, 14), M.brass, 0.1);
+    const bulbMat = new THREE.MeshStandardMaterial({ color: 0xffd796, emissive: 0xffb347, emissiveIntensity: 0.65, roughness: 0.45 });
+    const b = mk(new THREE.CylinderGeometry(0.055, 0.055, 0.17, 14), bulbMat, 0); b.userData.noMerge = true;
+    const light = this._fixture(x, y + 0.25, z, intensity, distance);
+    this.practicalLights.push({ light, bulbMat, baseIntensity: light.intensity, on: true, roomId, label, pos: light.position.clone() });
   }
 
-  _buildBelowDeckRooms() {
+  // A lamp only stores what its light should be. A small pool of real lights is shared out to the lamps that matter most
+  // for where the player stands, so two dozen lamps cost the same as seven.
+  _fixture(x, y, z, intensity, distance, color = 0xffbd6b) {
+    // r29: rooms are twice the size now, so every lamp is stronger and reaches further
+    return { position: new THREE.Vector3(x, y - 0.12, z), intensity: intensity * 2.1, distance: distance * 1.5, color: new THREE.Color(color) };
+  }
+
+  _initLightPool() {
+    this.lightPool = [];
+    for (let i = 0; i < 7; i++) {
+      const l = new THREE.PointLight(0xffbd6b, 0, 5, 2.0);
+      this.group.add(l);
+      this.lightPool.push({ l, src: null });
+    }
+  }
+
+  _updateLightPool(dt, player) {
+    const eye = this._poolEye || (this._poolEye = new THREE.Vector3());
+    const lp = player?.localPos;
+    if (lp) eye.set(lp.x, (lp.y || 0) + 1.4, lp.z);
+    if (player && (player.chaseView || player.mode !== 'inside')) eye.set(0, 3.9, -0.6);
+    const scored = [];
+    for (const p of this.practicalLights) {
+      if (p.light.intensity <= 0.001) { p._score = 0; continue; }
+      const held = this.lightPool.some((q) => q.src === p) ? 1.25 : 1; // avoids flip-flopping between two equal lamps
+      p._score = held * p.light.intensity / (1 + 0.12 * p.pos.distanceToSquared(eye));
+      scored.push(p);
+    }
+    scored.sort((a, b) => b._score - a._score);
+    const want = new Set(scored.slice(0, this.lightPool.length));
+    const k = Math.min(1, dt * 9);
+    for (const q of this.lightPool) {
+      if (q.src && want.has(q.src)) want.delete(q.src);
+      else q.leaving = true;
+    }
+    const free = [...want];
+    for (const q of this.lightPool) {
+      if (q.leaving) {
+        q.l.intensity += (0 - q.l.intensity) * k * 1.6;
+        if (q.l.intensity < 0.03 || !q.src || dt > 0.2) {
+          q.l.intensity = 0; q.leaving = false; q.src = free.shift() || null;
+          if (q.src) { q.l.position.copy(q.src.light.position); q.l.color.copy(q.src.light.color); q.l.distance = q.src.light.distance; }
+        }
+      }
+      if (q.src && !q.leaving) q.l.intensity += (q.src.light.intensity - q.l.intensity) * k;
+      q.leaving = false;
+    }
+  }
+
+  _addFlames(x, y, z, width) {
+    const g = new THREE.Group(); g.position.set(x, y, z); g.userData.noMerge = true;
+    const n = Math.max(5, Math.round(width / 0.09));
+    for (let i = 0; i < n; i++) {
+      const geo = new THREE.ConeGeometry(0.045, 0.24, 7, 1, true); geo.translate(0, 0.12, 0);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: i % 2 ? 0xff8a2a : 0xffc25a, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }));
+      m.position.set(-width / 2 + (width * (i + 0.5)) / n, 0, (i % 2) * 0.012);
+      g.add(m);
+    }
+    this.group.add(g); this.flames.push(g);
+  }
+
+  _addCinemaScreen(x, y, z, w, h) {
+    this.cineMat = new THREE.MeshStandardMaterial({ color: 0x090c10, roughness: 0.35, metalness: 0.1 });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), this.cineMat);
+    m.position.set(x, y, z); m.userData.noMerge = true; this.group.add(m);
+  }
+
+  // Wheel and throttle for the indoor helm (they move together with the ones on the bridge)
+  _addHelmControls(wx, wy, wz, lx, ly, lz) {
+    const M = this._mats;
+    const w = new THREE.Group(); w.position.set(wx, wy, wz); w.rotation.x = -0.35; w.userData.noMerge = true;
+    w.add(new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.02, 10, 26), M.darkTeak));
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 14), M.brass); hub.rotation.x = Math.PI / 2; w.add(hub);
+    for (let i = 0; i < 3; i++) { const s = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.41, 6), M.chrome); s.rotation.z = (i * Math.PI) / 3; w.add(s); }
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.2, 10), M.darkMetal); col.rotation.x = Math.PI / 2; col.position.z = -0.1; w.add(col);
+    this.group.add(w); this.wheels.push(w);
+    const p = new THREE.Group(); p.position.set(lx, ly, lz); p.userData.noMerge = true;
+    const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.2, 8), M.chrome); sh.position.y = 0.1; p.add(sh);
+    this.leverKnobMat2 = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.3, metalness: 0.2 });
+    const k = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 10), this.leverKnobMat2); k.position.y = 0.21; p.add(k);
+    this._addBox(0.13, 0.03, 0.2, M.darkMetal, lx, ly + 0.012, lz);
+    this.group.add(p); this.levers.push(p);
+  }
+
+  // ---- r29: furniture pieces, each still written in its r28 coordinates and put in place by _place() ----
+  _furnBed() {
     const Y = LOWER_FLOOR_Y;
-    const artOcean = makePaintingTex('#1d4b6e', '#f0a66c', '#14384f', '#fff3c4');
-    const artCoast = makePaintingTex('#3a6b8c', '#c8dce8', '#22526b', '#fff8d6');
-
-    // =========================================================================
-    // 1. PORT MASTER BEDROOM (X: -2.18..-0.53, Z: -1.62..+0.57)
-    // r27c: Proper ~2.0m long double berth flush against port hull wall (X: -2.18..-1.08, Z: -1.60..+0.38)
-    // with 0.55m clear walkway on starboard side (X: -1.08..-0.53); door opens cleanly at Z:0.00..+0.54 (0 overlap!)
-    // =========================================================================
-    this._addBox(0.44, 0.016, 1.48, this._mats.navyRug, -0.80, Y + 0.014, -0.35, false);
-
     // Built-in ~2.0m long double berth: X = -2.18 .. -1.08 (w=1.10m), Z = -1.60 .. +0.38 (d=1.98m)
     const bx = -1.63, bz = -0.61, bw = 1.10, bd = 1.98;
     this._addBox(bw, 0.30, bd, this._mats.darkTeak, bx, Y + 0.16, bz, true);
@@ -1335,8 +1161,10 @@ export class TankInterior {
     this.restBlanketMesh.visible = false;
     this.restBlanketMesh.userData.noMerge = true;
     this.group.add(this.restBlanketMesh);
+  }
 
-    // Compact Marine Bedside Locker Wardrobe in forward-starboard corner (X: -0.93..-0.55, Z: -1.60..-1.26 — clear of walkway & door!)
+  _furnWardrobe() {
+    const Y = LOWER_FLOOR_Y;
     const wx = -0.74, wz = -1.43;
     this._addBox(0.38, 1.42, 0.34, this._mats.darkTeak, wx, Y + 0.75, wz, true);
     this._registerFurniture('bedroom_wardrobe', wx - 0.19, wx + 0.19, Y, Y + 1.50, wz - 0.17, wz + 0.17);
@@ -1350,15 +1178,11 @@ export class TankInterior {
     }
     this._addBox(0.014, 1.26, 0.012, this._mats.darkMetal, wx, Y + 0.75, wz + 0.19, false);
     this._addMug(wx, Y + 1.50, wz + 0.02, 0x2c6373);
-    this._addFramedArt(-0.54, Y + 1.18, -0.62, 0.56, 0.38, Math.PI / 2, artOcean);
-    this._addFramedArt(-0.46, Y + 1.22, -0.92, 0.50, 0.36, -Math.PI / 2, artCoast); // hallway nautical art
     this._addInteractable('suit_rack', 'suit_rack', 'E: Change Weather Gear / Marine Suit', -0.74, Y + 0.95, -1.10, 1.7);
+  }
 
-    // =========================================================================
-    // 2. PORT AFT EN-SUITE WET ROOM (X: -2.18..-0.53, Z: +0.63..+1.82 — door opens cleanly at Z:+0.69..+1.23)
-    // =========================================================================
-    this._addBox(1.62, 0.020, 1.18, this._mats.tile, -1.36, Y + 0.020, 1.22, false);
-
+  _furnToilet() {
+    const Y = LOWER_FLOOR_Y;
     // Detailed Sculpted Marine Toilet (X: -2.14..-1.66, Z: +0.76..+1.16)
     const tx = -1.90, tz = 0.96;
     this._registerFurniture('marine_toilet', -2.16, -1.64, Y, Y + 0.78, 0.76, 1.16);
@@ -1384,7 +1208,10 @@ export class TankInterior {
     roll.position.set(-1.72, Y + 0.56, 0.78);
     this.group.add(roll);
     this._addInteractable('marine_toilet', 'toilet', 'E: Use Marine Head (Toilet)', -1.56, Y + 0.58, 0.96, 1.7);
+  }
 
+  _furnShower() {
+    const Y = LOWER_FLOOR_Y;
     // Detailed Rainfall Shower (X: -2.16..-1.56, Z: +1.22..+1.80)
     this._addBox(0.60, 0.055, 0.58, this._mats.darkTeak, -1.86, Y + 0.048, 1.51, false);
     const drain = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.01, 12), this._mats.chrome);
@@ -1415,7 +1242,19 @@ export class TankInterior {
     const soap1 = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.11, 10), new THREE.MeshStandardMaterial({ color: 0x2c6373, roughness: 0.35 }));
     soap1.position.set(-2.09, Y + 1.14, 1.64);
     this.group.add(soap1);
+    this._addInteractable('marine_shower', 'shower', 'E: Take Warm Freshwater Shower', -1.42, Y + 0.95, 1.38, 1.7);
+    for (let i = 0; i < 8; i++) {
+      const sp = makePuffSprite(0xffffff, 0.44, 0);
+      sp.position.set(-1.86 + (Math.random() - 0.5) * 0.3, Y + 0.6 + Math.random() * 0.8, 1.51 + (Math.random() - 0.5) * 0.3);
+      sp.visible = false;
+      sp.userData.noMerge = true;
+      this.group.add(sp);
+      this.showerSteam.push(sp);
+    }
+  }
 
+  _furnVanity() {
+    const Y = LOWER_FLOOR_Y;
     // Detailed Vanity Cabinet + Basin + Faucet + Framed Mirror (aft wall X: -1.46..-0.96, Z: +1.50..+1.80 — clear of open door!)
     const vx = -1.21, vz = 1.65;
     this._addBox(0.50, 0.68, 0.30, this._mats.darkTeak, vx, Y + 0.36, vz, true);
@@ -1432,29 +1271,10 @@ export class TankInterior {
     this._addBox(0.46, 0.56, 0.028, this._mats.darkTeak, vx, Y + 1.24, 1.79, false);
     this._addBox(0.40, 0.50, 0.014, this._mats.chrome, vx, Y + 1.24, 1.768, false);
     this._addPottedPlant(vx + 0.18, Y + 0.74, vz, 0.55);
-    this._addInteractable('marine_shower', 'shower', 'E: Take Warm Freshwater Shower', -1.42, Y + 0.95, 1.38, 1.7);
-    for (let i = 0; i < 8; i++) {
-      const sp = makePuffSprite(0xffffff, 0.44, 0);
-      sp.position.set(-1.86 + (Math.random() - 0.5) * 0.3, Y + 0.6 + Math.random() * 0.8, 1.51 + (Math.random() - 0.5) * 0.3);
-      sp.visible = false;
-      sp.userData.noMerge = true;
-      this.group.add(sp);
-      this.showerSteam.push(sp);
-    }
+  }
 
-    // =========================================================================
-    // 3. STARBOARD STORAGE & PROVISIONS ROOM (X: +0.53..+2.18, Z: -0.57..+1.82)
-    // Door opens to X: +0.50..+1.16, Z: +0.11..+0.77 -> clear walkway 1.20m (>= 0.8m)!
-    // Months-long voyage provisions: shelving + fiddle rails, labelled crates/sacks,
-    // chest freezer, fresh-water reserve tank + jerry cans, fuel/oil cans, spare parts bins,
-    // rope coils, toolboxes, first-aid cabinet, cargo straps.
-    // =========================================================================
-    const deckMatTex = makeHerringboneCarpetTex('#39414a', '#2c333b', 5, 5);
-    const storageMat = new THREE.MeshStandardMaterial({
-      map: deckMatTex, roughness: 0.88, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-    });
-    this._addBox(1.56, 0.014, 2.28, storageMat, 1.36, Y + 0.014, 0.62, false);
-
+  _furnShelving() {
+    const Y = LOWER_FLOOR_Y;
     // A. FLOOR-TO-CEILING TEAK PROVISION SHELVING WITH BRASS FIDDLE RAILS (Starboard wall X: +1.82..+2.16, Z: -0.46..+1.18)
     const shX = 1.99, shZ0 = -0.46, shZ1 = 1.18, shLen = shZ1 - shZ0, shMidZ = (shZ0 + shZ1) * 0.5;
     this._registerFurniture('storage_shelving', 1.80, 2.18, Y, Y + 1.78, shZ0, shZ1);
@@ -1556,7 +1376,10 @@ export class TankInterior {
     for (const cz of [-0.18, 0.35, 0.88]) {
       this._addBox(0.24, 0.24, 0.34, crateMat, shX - 0.01, Y + 1.58, cz, false);
     }
+  }
 
+  _furnFreezer() {
+    const Y = LOWER_FLOOR_Y;
     // B. CHEST FREEZER against Aft Bulkhead (X: +0.62..+1.40, Z: +1.34..+1.80)
     const fx = 1.01, fz = 1.57;
     const freezerMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.28, metalness: 0.25 });
@@ -1572,7 +1395,10 @@ export class TankInterior {
     frLed.position.set(fx + 0.30, Y + 0.64, fz - 0.236);
     this.group.add(frLed);
     this._addInteractable('provisions_freezer', 'provisions_food', 'E: Restock Food from Chest Freezer (+Food)', fx, Y + 0.82, fz - 0.34, 1.8);
+  }
 
+  _furnWaterTank() {
+    const Y = LOWER_FLOOR_Y;
     // C. BIG FRESH-WATER RESERVE TANK + BLUE WATER JERRY CANS (Aft-Starboard corner X: +1.52..+2.14, Z: +1.28..+1.80)
     const wtx = 1.84, wtz = 1.54;
     this._registerFurniture('storage_water_tank', 1.50, 2.16, Y, Y + 1.25, 1.26, 1.82);
@@ -1608,7 +1434,10 @@ export class TankInterior {
       this.group.add(jCap);
     }
     this._addInteractable('provisions_water', 'provisions_water', 'E: Refill Fresh Water from Reserve Tank (+Water)', wtx - 0.20, Y + 0.72, 1.14, 1.8);
+  }
 
+  _furnToolBench() {
+    const Y = LOWER_FLOOR_Y;
     // D. FORWARD BULKHEAD: TOOLBOXES + SPARE PARTS BENCH + WALL FIRST-AID CABINET (Z: -0.56..-0.22)
     const tbx = 1.26, tbz = -0.39;
     this._addBox(0.76, 0.42, 0.32, this._mats.darkTeak, tbx, Y + 0.21, tbz, true);
@@ -1626,16 +1455,8 @@ export class TankInterior {
     this._addInteractable('provisions_meds', 'provisions_meds', 'E: Take Medical Supplies from First-Aid Cabinet (+Meds)', tbx, Y + 1.15, -0.25, 1.8);
   }
 
-  _buildMainDeckGalleyAndSaloon() {
+  _furnGalley() {
     const Y = UPPER_FLOOR_Y;
-
-    // Accent navy woven rug in the open central saloon walkway (5mm clear of carpet, polygonOffset)
-    this._addBox(1.48, 0.014, 1.58, this._mats.navyRug, 0.12, Y + 0.014, 0.35, false);
-
-    // =========================================================================
-    // PORT STRAIGHT MARINE GALLEY (X: -2.18..-1.56, Z: -1.56..+0.34)
-    // Leaves 1.10m clear walkway beside Staircase #1 and clean access to Staircase #2!
-    // =========================================================================
     this._addBox(0.60, 0.82, 1.88, this._mats.darkTeak, -1.88, Y + 0.43, -0.61, true);
     this._registerFurniture('galley_cabinet', -2.18, -1.56, Y, Y + 0.90, -1.56, 0.34);
     this._addBox(0.56, 0.05, 1.84, this._mats.darkMetal, -1.88, Y + 0.025, -0.61, false); // toe-kick plinth
@@ -1723,10 +1544,12 @@ export class TankInterior {
     this._addPottedPlant(-1.78, Y + 0.89, 0.16, 0.68);
     this._addMug(-1.68, Y + 0.89, -0.06, 0xc96b4b);
     this._addInteractable('galley_fridge', 'eat', 'E: Grab Food from Galley Fridge', -1.35, Y + 0.88, frZ, 1.8);
+  }
 
-    // Sunlit Aft-Cockpit Herb Planters (keeps indoor saloon & stair landings 100% open!)
+  _furnPlanters() {
+    const Y = UPPER_FLOOR_Y;
     this.planters = [];
-    const planterXs = [-1.82, 1.82];
+    const planterXs = [-2.9, 2.9];
     for (let i = 0; i < 2; i++) {
       const px = planterXs[i];
       const pz = 2.20;
@@ -1749,10 +1572,10 @@ export class TankInterior {
       this.planters.push({ mesh: sprouts, index: i });
       this._addInteractable(`planter_${i}`, 'planter', `E: Tend ${CROP_NAMES[i]}`, px + (px < 0 ? 0.28 : -0.28), Y + 0.80, pz, 1.8, { index: i });
     }
+  }
 
-    // =========================================================================
-    // STARBOARD-FORWARD WORKBENCH + TOOLBOX + DETAILED WATER CONTAINER (X: +1.64..+2.18, Z: -1.54..-0.74)
-    // =========================================================================
+  _furnWorkbench() {
+    const Y = UPPER_FLOOR_Y;
     const wbx = 1.91, wbz = -1.14;
     this._addBox(0.54, 0.80, 0.80, this._mats.darkTeak, wbx, Y + 0.42, wbz, true);
     this._registerFurniture('marine_workbench', wbx - 0.27, wbx + 0.27, Y, Y + 1.50, wbz - 0.40, wbz + 0.40);
@@ -1773,10 +1596,10 @@ export class TankInterior {
     this._addInteractable('marine_workbench', 'workbench', 'E: Craft & Repair at Marine Workbench', 1.48, Y + 0.88, wbz, 1.8);
     // UPGRADED DETAILED FRESH WATER CONTAINER on workbench
     this._addDetailedWaterContainer(wbx - 0.02, Y + 0.868, wbz - 0.16);
+  }
 
-    // =========================================================================
-    // STARBOARD-MID OPEN-FRAME TEAK BOOKSHELF (X: +1.86..+2.16, Z: -0.66..-0.04)
-    // =========================================================================
+  _furnBookshelf() {
+    const Y = UPPER_FLOOR_Y;
     const bsx = 2.01, bsz = -0.35;
     this._registerFurniture('saloon_bookshelf', bsx - 0.16, bsx + 0.16, Y, Y + 0.86, bsz - 0.32, bsz + 0.32);
     this._addBox(0.024, 0.82, 0.62, this._mats.darkTeak, bsx + 0.145, Y + 0.41, bsz, true); // back (strictly behind sides)
@@ -1790,16 +1613,6 @@ export class TankInterior {
       rail.position.set(bsx - 0.115, Y + sy + 0.055, bsz);
       this.group.add(rail);
     }
-    // Brass Ship's Clock & Barometer on forward saloon center mullion (cosy marine detail!)
-    for (const [cy, col] of [[Y + 1.42, 0xf8f4e8], [Y + 1.12, 0xe8eff5]]) {
-      const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.105, 0.032, 18), this._mats.brass);
-      bezel.rotation.x = Math.PI / 2;
-      bezel.position.set(0, cy, -1.60);
-      this.group.add(bezel);
-      const face = new THREE.Mesh(new THREE.CircleGeometry(0.078, 16), new THREE.MeshStandardMaterial({ color: col, roughness: 0.45 }));
-      face.position.set(0, cy, -1.582);
-      this.group.add(face);
-    }
     const bCols = [0x9e3d2b, 0x2c5674, 0x4b7458, 0xc7923a, 0x6b4c7a, 0xb85c3c];
     for (let b = 0; b < 6; b++) {
       const bh = 0.18 + (b % 3) * 0.03;
@@ -1811,11 +1624,10 @@ export class TankInterior {
     }
     this._addMug(bsx, Y + 0.865, bsz + 0.12, 0x2c6373);
     this._addInteractable('den_books', 'read_book', 'E: Read a Cosy Book (+Morale)', 1.55, Y + 0.72, bsz, 1.8);
+  }
 
-    // =========================================================================
-    // STARBOARD-AFT SALOON LOUNGE CORNER: PLUSH SOFA + WALL TV (OFF BY DEFAULT) + SOUNDBAR + GUITAR
-    // Leaves >= 2.2m clear central saloon walkway & clear of aft sliding weather door!
-    // =========================================================================
+  _furnSofa() {
+    const Y = UPPER_FLOOR_Y;
     const sx = 1.86, sz = 0.66; // X: +1.54..+2.18, Z: +0.06..+1.26
     this._addBox(0.62, 0.14, 1.20, this._mats.darkTeak, sx, Y + 0.15, sz, true);
     this._registerFurniture('saloon_lounge_sofa', sx - 0.32, sx + 0.32, Y, Y + 0.88, sz - 0.62, sz + 0.62);
@@ -1855,7 +1667,10 @@ export class TankInterior {
     p2.position.set(sx + 0.07, Y + 0.48, sz + 0.38);
     this.group.add(p2);
     this._addInteractable('tv_sofa', 'lounge', 'E: Relax on Sofa & Watch TV', 1.42, Y + 0.60, sz, 1.9, { pose: 'tvSofa' });
+  }
 
+  _furnTv() {
+    const Y = UPPER_FLOOR_Y;
     // Wall-Mounted Flat-Screen TV (OFF by default — near-black glass until player sits & watches!) + Credenza + Soundbar (Aft Starboard bulkhead Z: +1.46..+1.78)
     const cx = 1.48, cz = 1.62;
     this._addBox(1.06, 0.34, 0.28, this._mats.darkTeak, cx, Y + 0.27, cz, true);
@@ -1902,7 +1717,10 @@ export class TankInterior {
       () => (this.tvOn ? 'E: Turn OFF Saloon TV' : 'E: Turn On Saloon TV (Music & Film)'),
       cx, Y + 1.04, cz - 0.35, 2.2
     );
+  }
 
+  _furnGuitar() {
+    const Y = UPPER_FLOOR_Y;
     // Acoustic Guitar on wooden stand tucked beside TV credenza (X: +0.86, Z: +1.62 — clear of sliding door!)
     const gBody = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.165, 0.075, 14), this._mats.darkTeak);
     gBody.rotation.z = Math.PI / 2;
@@ -1914,7 +1732,10 @@ export class TankInterior {
     this.group.add(gHole);
     this._addBox(0.042, 0.50, 0.028, this._mats.teakFloor, 0.86, Y + 0.73, 1.62, false);
     this._addInteractable('den_guitar', 'morale_hobby', 'E: Play Acoustic Guitar (+Morale)', 0.90, Y + 0.70, 1.38, 1.8);
+  }
 
+  _furnDogBed() {
+    const Y = UPPER_FLOOR_Y;
     // Rusty's Plush Dog Bed & Bowls (tucked cleanly beside Staircase #2 railing, clear of walkways & aft door)
     const dogRim = new THREE.Mesh(new THREE.TorusGeometry(0.30, 0.065, 10, 18), this._mats.terracottaFabric);
     dogRim.rotation.x = Math.PI / 2;
@@ -1931,9 +1752,8 @@ export class TankInterior {
     this._addInteractable('dog_bowl', 'dog_bowl', 'E: Fill Dog Food & Water Bowls', -0.50, Y + 0.35, 1.52, 1.7);
   }
 
-  _buildAftCockpit() {
+  _furnAftSofa() {
     const Y = UPPER_FLOOR_Y;
-    // Detailed Aft Cockpit Sofa (teak base + segmented cushions + bolsters + backrest + throw)
     this._addBox(2.04, 0.24, 0.58, this._mats.darkTeak, -0.78, Y + 0.12, 3.40, true);
     this._registerFurniture('cockpit_sofa', -1.80, 0.24, Y, Y + 0.80, 3.10, 3.72);
     for (let c = -1; c <= 1; c++) {
@@ -1951,9 +1771,10 @@ export class TankInterior {
     cp.position.set(-0.18, Y + 0.48, 3.50);
     this.group.add(cp);
     this._addInteractable('cockpit_bench', 'lounge', 'E: Sit on Aft Cockpit Sofa', -0.78, Y + 0.56, 3.02, 1.9, { pose: 'aftBench' });
+  }
 
-    // (r27d: aft cockpit table removed to open up the rear deck on both boats)
-
+  _furnBbq() {
+    const Y = UPPER_FLOOR_Y;
     // Detailed Marine Stainless BBQ Grill (cabinet + side shelf + barrel firebox + grill grates + hinged hood + handle + knobs)
     const qx = 1.62, qz = 3.42;
     this._addBox(0.56, 0.78, 0.42, this._mats.darkMetal, qx, Y + 0.40, qz, true);
@@ -2004,10 +1825,10 @@ export class TankInterior {
       this.group.add(sp);
       this.bbqSmoke.push(sp);
     }
+  }
 
-    // =========================================================================
-    // r27 (owner #12 & #13): DECK RADIO, FISHING ROD & STERN SWIM DOOR + LADDER
-    // =========================================================================
+  _furnDeckRadio() {
+    const Y = UPPER_FLOOR_Y;
     // 1. Portable Marine Deck Radio on a wall-mounted teak shelf on the aft saloon bulkhead (X=-1.32, Z=2.02)
     const rx = -1.32, rz = 2.02;
     this._addBox(0.38, 0.032, 0.19, this._mats.darkTeak, rx, Y + 0.96, rz, false); // wall-mounted teak shelf
@@ -2029,7 +1850,10 @@ export class TankInterior {
       () => (this.deckRadioOn ? 'E: Turn OFF Deck Radio' : 'E: Play Deck Radio Music'),
       rx, Y + 1.08, rz + 0.20, 1.9
     );
+  }
 
+  _furnRod() {
+    const Y = UPPER_FLOOR_Y;
     // 2. Marine Fishing Rod mounted in brass rod holder on port-stern rail (X=-1.92, Z=3.78)
     const rodHolder = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.022, 0.24, 10), this._mats.brass);
     rodHolder.position.set(-1.92, Y + 0.86, 3.78);
@@ -2047,7 +1871,10 @@ export class TankInterior {
     rodLine.position.set(-1.92, Y + 1.40, 4.94);
     this.group.add(rodLine);
     this._addInteractable('fishing_rod', 'fishing_rod', 'E: Cast Fishing Rod (Fish for Food)', -1.72, Y + 0.96, 3.55, 2.0);
+  }
 
+  _furnSwimGate() {
+    const Y = UPPER_FLOOR_Y;
     // 3. Hinged Stern Swim Door / Gate (X: +0.34..+1.16, Z: 3.86) — ONLY opens when boat is STOPPED!
     const sgPivot = new THREE.Group();
     sgPivot.position.set(0.34, Y, 3.86);
@@ -2097,9 +1924,8 @@ export class TankInterior {
     );
   }
 
-  _buildRooflessOpenBridge() {
+  _furnBridgeHelm() {
     const Y = ROOF_Y;
-
     // Detailed Open-Air Helm Console
     this._addBox(2.26, 0.88, 0.56, this._mats.darkTeak, 0, Y + 0.44, -1.16, true);
     this._registerFurniture('bridge_helm_console', -1.14, 1.14, Y, Y + 0.96, -1.46, -0.86);
@@ -2120,6 +1946,7 @@ export class TankInterior {
       wheelGroup.add(spoke);
     }
     this.wheelMesh = wheelGroup;
+    this.wheels.push(wheelGroup);
     this.group.add(wheelGroup);
 
     // START / STOP Marine Throttle Lever
@@ -2134,6 +1961,7 @@ export class TankInterior {
     knob.position.y = 0.28;
     this.leverPivot.add(knob);
     this.group.add(this.leverPivot);
+    this.levers.push(this.leverPivot);
     this._addInteractable('helm_lever', 'lever', 'E: Push/Pull Throttle Lever (START / STOP)', 0.46, Y + 1.08, -0.88, 1.9);
 
     // Compass Binnacle + Dual Chartplotters + Coffee Mug + Vintage Bridge Radio
@@ -2152,6 +1980,7 @@ export class TankInterior {
 
     this._addBox(0.28, 0.16, 0.14, this._mats.darkTeak, 0.88, Y + 1.02, -1.12, false);
     this.cabRadioDialMat = new THREE.MeshBasicMaterial({ color: 0x3a2e1a, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.cabRadioDialMat.userData.unique = true;
     this._softGlowMats.push(this.cabRadioDialMat);
     const dial = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.07), this.cabRadioDialMat);
     dial.position.set(0.88, Y + 1.03, -1.044);
@@ -2185,7 +2014,10 @@ export class TankInterior {
       this._addBox(0.04, 0.18, 0.04, this._mats.chrome, ax, Y + 0.53, -0.44, false);
     }
     this._addInteractable('captain_seat', 'seat', "E: Sit in Captain's Bridge Chair", 0, Y + 0.68, -0.32, 1.8);
+  }
 
+  _furnBridgeBench() {
+    const Y = ROOF_Y;
     // 2. COSY OPEN-AIR BRIDGE LOUNGING BENCH (Starboard side, segmented cushions + bolsters + plaid throw)
     this._addBox(0.64, 0.24, 1.66, this._mats.darkTeak, 1.18, Y + 0.12, 0.42, true);
     this._registerFurniture('bridge_bench', 0.85, 1.52, Y, Y + 0.82, -0.42, 1.26);
@@ -2204,7 +2036,10 @@ export class TankInterior {
     brp2.position.set(1.28, Y + 0.48, 1.00);
     this.group.add(brp2);
     this._addInteractable('bridge_bench', 'lounge', 'E: Relax on Bridge Lounging Bench', 0.85, Y + 0.58, 0.42, 1.9, { pose: 'bridgeBench' });
+  }
 
+  _furnChart() {
+    const Y = ROOF_Y;
     // Compact Sea Chart & VHF Radio Stand (forward of Staircase #2; chart plane +6mm proud with polygonOffset)
     this._addBox(0.46, 0.80, 0.58, this._mats.darkTeak, -1.24, Y + 0.40, -0.22, true);
     this._registerFurniture('bridge_chart_stand', -1.48, -1.00, Y, Y + 0.86, -0.52, 0.08);
@@ -2216,7 +2051,10 @@ export class TankInterior {
     chartPlane.position.set(-1.24, Y + 0.808, -0.22);
     this.group.add(chartPlane);
     this._addInteractable('vhf_radio', 'radio_tune', 'E: Tune Marine VHF Radio', -0.95, Y + 0.90, -0.22, 1.8);
+  }
 
+  _furnLounger() {
+    const Y = ROOF_Y;
     // Aft Flybridge Sun Lounger (slatted teak frame on 4 legs + reclined backrest + tufted cushion)
     const slx = 0.96, slz = 2.16;
     this._addBox(0.62, 0.06, 1.28, this._mats.darkTeak, slx, Y + 0.22, slz, true);
@@ -2234,7 +2072,10 @@ export class TankInterior {
     lBack.rotation.x = -0.55;
     this.group.add(lBack);
     this._addInteractable('fly_lounger', 'lounge', 'E: Stretch Out on Sun Lounger', 0.78, Y + 0.50, slz, 1.8, { pose: 'roofLounger' });
+  }
 
+  _furnDeckChair() {
+    const Y = ROOF_Y;
     // Detailed Teak Deck Chair (placed at center-aft X=-0.18, Z=2.52 so Staircase #2 top landing X=-1.58..-0.92, Z=1.68..2.85 is 100% open!)
     const dcx = -0.18, dcz = 2.52;
     this._addBox(0.56, 0.05, 0.52, this._mats.darkTeak, dcx, Y + 0.32, dcz, true);
@@ -2254,69 +2095,22 @@ export class TankInterior {
     this._addInteractable('fly_chair', 'lounge', 'E: Sit in Deck Chair', dcx, Y + 0.50, dcz - 0.34, 1.8, { pose: 'roofChair' });
 
     this._addBox(0.84, 0.03, 0.68, new THREE.MeshStandardMaterial({ color: 0x4c8c42, roughness: 0.94, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), -0.12, Y + 0.025, 2.40, false);
-    this._addPottedPlant(1.36, Y, 2.74, 0.85);
-    this._addPottedPlant(-1.36, Y, 2.74, 0.85);
-
-    const fairyMat = new THREE.MeshBasicMaterial({ color: 0xffe29c });
-    for (let i = 0; i < 7; i++) {
-      const fx = -1.35 + i * 0.45;
-      const fy = Y + 1.86 - Math.sin((i / 6) * Math.PI) * 0.16;
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 6), fairyMat);
-      bulb.position.set(fx, fy, 2.86);
-      this.group.add(bulb);
-    }
-  }
-
-  _buildLighting() {
-    const Y0 = LOWER_FLOOR_Y;
-    const Y1 = UPPER_FLOOR_Y;
-    // r27 (owner #3): Every lamp tagged with roomId so closed doors isolate room lighting (ZERO light leaks!)
-    this._withLowerDeck(() => {
-      this._addWallSconce(-2.12, Y0 + 1.28, -0.70, 1.45, 4.8, 'bedroom', 'Master Bedroom');
-      this._addWarmPendant(1.36, 2.41, 0.55, 1.65, 5.2, 'storage', 'Storage & Provisions');
-      this._addWallSconce(-1.21, Y0 + 1.56, 1.72, 1.25, 4.2, 'wetroom', 'Wet Room');
-      this._addWarmPendant(0.0, 2.41, 0.65, 1.45, 4.8, 'hallway', 'Below-Deck Hallway');
-    });
-    this._addWarmPendant(0.55, 4.44, 0.35, 1.85, 6.2, 'saloon', 'Main Saloon');
-    this._addWarmPendant(-1.45, 4.44, -0.65, 1.55, 5.2, 'saloon', 'Galley');
-    this._addWarmPendant(0.0, 4.44, 2.75, 1.50, 5.6, 'cockpit', 'Aft Cockpit');
   }
 
   getRoomIdForPlayer(player) {
     if (!player) return 'saloon';
     if (player.mode === 'outside' || player.mode === 'swimming') return 'outside';
-    const fl = player.floorLevel;
-    const z = player.localPos.z;
-    const lx = player.localPos.x / BODY_SCALE_X;
-    if (fl === 2) return 'bridge';
-    if (fl === 1) return z > 1.88 ? 'cockpit' : 'saloon';
-    if (lx < -HALL_HALF_X) return z > 0.60 ? 'wetroom' : 'bedroom';
-    if (lx > HALL_HALF_X && z > -0.60) return 'storage';
-    return 'hallway';
+    return roomAt(player.localPos.x, player.localPos.z, player.floorLevel);
   }
 
   _updateRoomLightIsolation(player) {
     const curRoom = this.getRoomIdForPlayer(player);
-    // BFS over room graph connected by currently OPEN doors
-    const adj = {
-      bedroom: this.doors.door_bedroom?.open ? ['hallway'] : [],
-      wetroom: this.doors.door_wetroom?.open ? ['hallway'] : [],
-      storage: this.doors.door_storage?.open ? ['hallway'] : [],
-      hallway: [
-        ...(this.doors.door_bedroom?.open ? ['bedroom'] : []),
-        ...(this.doors.door_wetroom?.open ? ['wetroom'] : []),
-        ...(this.doors.door_storage?.open ? ['storage'] : []),
-        'saloon',
-      ],
-      saloon: [
-        'hallway',
-        ...(this.doors.door_cockpit?.open ? ['cockpit'] : []),
-        ...(this.doors.door_bridge_hatch?.open ? ['bridge'] : []),
-      ],
-      cockpit: [...(this.doors.door_cockpit?.open ? ['saloon'] : []), 'outside'],
-      bridge: [...(this.doors.door_bridge_hatch?.open ? ['saloon'] : []), 'outside'],
-      outside: ['cockpit', 'bridge'],
-    };
+    // Light only reaches rooms that are joined to this one by OPEN doors
+    const adj = {};
+    for (const [a, b, door] of ROOM_LINKS) {
+      if (door && !this.doors[door]?.open) continue;
+      (adj[a] || (adj[a] = [])).push(b); (adj[b] || (adj[b] = [])).push(a);
+    }
     const dist = { [curRoom]: 0 };
     const q = [curRoom];
     while (q.length) {
@@ -2327,6 +2121,16 @@ export class TankInterior {
           q.push(n);
         }
       }
+    }
+    let here = 0, hereOn = 0;
+    for (const p of this.practicalLights) if (p.roomId === curRoom) { here++; if (p.on) hereOn++; }
+    const lvl = here ? hereOn / here : 0;
+    this.roomLampLevel += (lvl - this.roomLampLevel) * 0.2;
+    // Seen from outside, the pool of real lights goes to the lamps you can see: the saloon, open decks and bridge
+    const outsideView = player && (player.chaseView || player.mode === 'outside' || player.mode === 'swimming');
+    if (outsideView) {
+      for (const p of this.practicalLights) p.light.intensity = !p.on ? 0 : OUTSIDE_LAMPS[p.roomId] ? p.baseIntensity * OUTSIDE_LAMPS[p.roomId] : 0;
+      return;
     }
     for (const p of this.practicalLights) {
       if (!p.on) {
@@ -2340,9 +2144,9 @@ export class TankInterior {
       } else if (d === 0) {
         p.light.intensity = p.baseIntensity;
       } else if (d === 1) {
-        p.light.intensity = p.baseIntensity * 0.55;
+        p.light.intensity = p.baseIntensity * 0.5;
       } else {
-        p.light.intensity = p.baseIntensity * 0.22;
+        p.light.intensity = d === 2 ? p.baseIntensity * 0.12 : 0;
       }
     }
   }
@@ -2476,8 +2280,9 @@ export class TankInterior {
   }
 
   _mergeStaticInterior() {
-    try { mergeStaticMeshes(this.group, (obj) => !!obj.userData?.noMerge || obj.isLight); } catch {}
-    try { mergeStaticMeshes(this.lowerDeckGroup, (obj) => !!obj.userData?.noMerge || obj.isLight); } catch {}
+    for (const g of [this.group, this.lowerDeckGroup, this.shellGroup]) {
+      try { mergeStaticMeshes(g); } catch (e) { console.warn('merge skipped', e); }
+    }
   }
 
   setLowerDeckVisible(visible) {
@@ -2494,21 +2299,13 @@ export class TankInterior {
   }
   setTvOn(on) {
     this.tvOn = !!on;
-    if (this.tvMat) {
-      if (this.tvOn) {
-        this.tvMat.map = this.tvTex;
-        this.tvMat.color.setHex(0xffffff);
-        this.tvMat.emissive.setHex(0xffffff);
-        this.tvMat.emissiveMap = this.tvTex;
-        this.tvMat.emissiveIntensity = 0.65;
-      } else {
-        this.tvMat.map = null;
-        this.tvMat.color.setHex(0x090c10);
-        this.tvMat.emissive.setHex(0x000000);
-        this.tvMat.emissiveMap = null;
-        this.tvMat.emissiveIntensity = 0;
-      }
-      this.tvMat.needsUpdate = true;
+    for (const m of [this.tvMat, this.cineMat]) {
+      if (!m) continue;
+      m.map = m.emissiveMap = this.tvOn ? this.tvTex : null;
+      m.color.setHex(this.tvOn ? 0xffffff : 0x090c10);
+      m.emissive.setHex(this.tvOn ? 0xffffff : 0x000000);
+      m.emissiveIntensity = this.tvOn ? 0.65 : 0;
+      m.needsUpdate = true;
     }
     if (this.tvLedMat) {
       this.tvLedMat.color.setHex(this.tvOn ? 0x22c55e : 0x7f1d1d);
@@ -2567,6 +2364,7 @@ export class TankInterior {
     if (!d) return false;
     d.open = !d.open;
     d.collider.active = !d.open;
+    if (d.stop) d.stop.active = !d.open;
     return true;
   }
   toggleCurtain(name) {
@@ -2600,9 +2398,9 @@ export class TankInterior {
     const lp = player && player.localPos ? player.localPos : { x: 0, z: 0 };
     const fl = player ? player.floorLevel : 1;
     const isSwimming = player && player.mode === 'swimming';
-    const isOpen = isSwimming || fl === 2 || (fl === 1 && lp.z > 1.90);
+    const isOpen = isSwimming || !isIndoorSpot(lp.x, lp.z, fl);
     const hatchOpen = !!this.doors.door_bridge_hatch?.open;
-    const cockpitOpen = !!this.doors.door_cockpit?.open;
+    const cockpitOpen = !!this.doors.door_cockpit?.open || !!this.doors.door_foredeck?.open;
     return {
       zone: isOpen ? 'outside' : fl === 0 ? 'lower_floor' : 'cabin',
       indoorFactor: isOpen ? 0.15 : (hatchOpen || cockpitOpen) ? 0.78 : 0.97,
@@ -2615,12 +2413,16 @@ export class TankInterior {
 
   update(dt, tank, state, nextPOI, weather, tempC, dayFraction, player) {
     const t = performance.now() * 0.001;
-    if (this.leverPivot) {
-      const targetAngle = tank.targetMoving ? -0.45 : 0.45;
-      this.leverPivot.rotation.x += (targetAngle - this.leverPivot.rotation.x) * Math.min(1, dt * 8);
+    for (const lv of this.levers) lv.rotation.x += ((tank.targetMoving ? -0.45 : 0.45) - lv.rotation.x) * Math.min(1, dt * 8);
+    for (const m of [this.leverKnobMat, this.leverKnobMat2]) if (m) m.color.setHex(tank.targetMoving ? 0x22c55e : 0xef4444);
+    if (tank.speed > 0.1) for (const w of this.wheels) w.rotation.z = Math.sin(t * 0.7) * 0.14;
+    for (const f of this.flames) f.children.forEach((c, i) => c.scale.set(1, 0.75 + 0.35 * Math.sin(t * 9 + i * 2.1) * Math.sin(t * 5.3 + i), 1));
+    if (this.engineSpin && player && player.floorLevel === 0) for (const e of this.engineSpin) e.rotation.z -= dt * (tank.targetMoving ? 9 : 0);
+    const acc = Math.min(1, this.getLampLevel() * 1.4);
+    if (Math.abs(acc - this._accentLevel) > 0.004) {
+      this._accentLevel += (acc - this._accentLevel) * Math.min(1, dt * 6);
+      for (const a of this.accents) a.mat.color.copy(a.on).multiplyScalar(0.3 + 0.7 * this._accentLevel);
     }
-    if (this.leverKnobMat) this.leverKnobMat.color.setHex(tank.targetMoving ? 0x22c55e : 0xef4444);
-    if (this.wheelMesh && tank.speed > 0.1) this.wheelMesh.rotation.z = Math.sin(t * 0.7) * 0.14;
 
     // Auto-close stern swim gate if the boat starts moving!
     const sg = this.doors.door_swim_gate;
@@ -2648,6 +2450,7 @@ export class TankInterior {
 
     // r27 (owner #3): Enforce per-room light isolation (no light leaks through closed doors!)
     this._updateRoomLightIsolation(player);
+    this._updateLightPool(dt, player);
 
     // r27 (owner #13): Animate Saloon TV moving scenes while ON
     if (this.tvOn) {

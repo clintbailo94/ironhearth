@@ -1,3 +1,4 @@
+import { LAYOUT_VERSION } from '../tank/dims.js?v=20261222120933';
 const SAVE_KEY = 'ironhearth_3d_save_v1';
 
 export function hasSavedGame() {
@@ -23,6 +24,7 @@ export function saveGame(state, tank, interior, player, weather, extras = {}) {
       },
       windows: interior.windows.map((w) => ({ id: w.id, hp: w.hp })),
       shuttersClosed: !!interior.shuttersClosed,
+      layout: LAYOUT_VERSION, // r29: positions saved on the old, smaller boat are not reused
       player: {
         mode: player.mode === 'turret' ? 'inside' : player.mode,
         floorLevel: player.floorLevel,

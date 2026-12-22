@@ -456,7 +456,7 @@ export class GraphicsPipeline {
     const effDayF = isGolden ? Math.max(dayF, 0.98) : dayF;
     const onBridge = !isInside && isOnBridge;
     const brightClearDay = !isInside && isBrightOpen ? effDayF : 0;
-    const brightInteriorDay = isInside && isBrightOpen ? effDayF : 0;
+    const brightInteriorDay = isInside && (isBrightOpen || wCur === 'heatwave') ? effDayF : 0;
 
     let wtR = g.tint[0], wtG = g.tint[1], wtB = g.tint[2];
     if (isGolden && effDayF > 0.08) {
@@ -504,7 +504,7 @@ export class GraphicsPipeline {
     u.uLift.value.set(this._curLift.x + filt.lift[0], this._curLift.y + filt.lift[1], this._curLift.z + filt.lift[2]);
     u.uSaturation.value = this._curSat * filt.sat;
     u.uContrast.value = this._curContrast * filt.contrast;
-    u.uVignette.value = Math.min(0.75, this._curVig * (1.0 - 0.55 * brightClearDay) + (isInside ? 0.11 : 0) + filt.vigAdd);
+    u.uVignette.value = Math.min(0.75, Math.max(0, this._curVig * (1.0 - 0.55 * brightClearDay) + (isInside ? 0.11 - 0.2 * brightInteriorDay : 0) + filt.vigAdd));
     u.uGrain.value = filt.grain;
     u.uDof.value = filt.dof;
     u.uSepia.value = filt.sepia;
@@ -528,7 +528,7 @@ export class GraphicsPipeline {
     const baseOutExp = isBrightDaySnow ? 0.4 : 0.43;
     const clearDayExp = isSummer ? 0.78 : isClear ? 0.72 : isSunrise ? 0.70 : 0.66;
     const targetExp = isInside
-      ? THREE.MathUtils.lerp(0.39, 0.70, brightInteriorDay)
+      ? THREE.MathUtils.lerp(0.39, 0.84, brightInteriorDay)
       : onBridge
       ? THREE.MathUtils.lerp(baseOutExp, clearDayExp * 0.72, brightClearDay)
       : THREE.MathUtils.lerp(baseOutExp, clearDayExp, brightClearDay);

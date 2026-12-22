@@ -861,7 +861,7 @@ export class WeatherSystem {
           p.y = mod(p.y, uBox.y);
           p.z = mod(p.z + halfB.z, uBox.z) - halfB.z;
           vec3 lpH = (uHullInv * (modelMatrix * vec4(p, 1.0))).xyz;
-          vHullCull = (uHull.w > 0.5 && abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) ? 1.0 : 0.0;
+          vHullCull = (uHull.w > 0.5 && (((abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) || (abs(lpH.x) < 4.5 && lpH.y > 0.1 && lpH.y < 2.52 && lpH.z > -7.0 && lpH.z < 7.2)))) ? 1.0 : 0.0;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           vCamDist = length(mv.xyz);
           gl_PointSize = clamp(uSize * (320.0 / max(1.0, -mv.z)), 1.5, 22.0);
@@ -942,7 +942,7 @@ export class WeatherSystem {
           p.z = mod(p.z + 24.0, 48.0) - 24.0;
           p -= uTail * aEnd;
           vec3 lpH = (uHullInv * (modelMatrix * vec4(p, 1.0))).xyz;
-          vHullCull = (uHull.w > 0.5 && abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) ? 1.0 : 0.0;
+          vHullCull = (uHull.w > 0.5 && (((abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) || (abs(lpH.x) < 4.5 && lpH.y > 0.1 && lpH.y < 2.52 && lpH.z > -7.0 && lpH.z < 7.2)))) ? 1.0 : 0.0;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           vEnd = aEnd;
           vCamDist = length(mv.xyz);
@@ -987,9 +987,9 @@ export class WeatherSystem {
       });
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(36, 18), mat);
       const ang = (i / 6) * Math.PI * 2;
-      const dist = 11 + (i % 2) * 8;
+      const dist = 21 + (i % 2) * 9;
       plane.position.set(Math.cos(ang) * dist, 7.5, Math.sin(ang) * dist);
-      plane.rotation.y = ang + Math.PI * 0.5;
+      plane.rotation.y = Math.PI * 0.5 - ang; // r29 (owner #4): flat side to the boat, never edge-on through the cabin
       this.rainSheetsGroup.add(plane);
       this.rainSheetMeshes.push({ mesh: plane, mat, baseAng: ang, dist });
     }
@@ -1085,7 +1085,7 @@ export class WeatherSystem {
           p.z = mod(p.z + 30.0, 60.0) - 30.0;
           p.y = position.y + sin(uTime * 3.0 + position.x * 1.7 + position.z) * 0.08;
           vec3 lpH = (uHullInv * (modelMatrix * vec4(p, 1.0))).xyz;
-          vHullCull = (uHull.w > 0.5 && abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) ? 1.0 : 0.0;
+          vHullCull = (uHull.w > 0.5 && (((abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) || (abs(lpH.x) < 4.5 && lpH.y > 0.1 && lpH.y < 2.52 && lpH.z > -7.0 && lpH.z < 7.2)))) ? 1.0 : 0.0;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_PointSize = clamp(0.42 * (300.0 / max(1.0, -mv.z)), 1.5, 18.0);
           gl_Position = projectionMatrix * mv;
@@ -1511,8 +1511,8 @@ export class WeatherSystem {
     if (!this._hullU) {
       this._hullU = {
         uHullInv: { value: new THREE.Matrix4() },
-        uHull: { value: new THREE.Vector4(2.1, 0.75, 6.0, 0.0) }, // halfX, minY, maxY, enabled
-        uHullZ: { value: new THREE.Vector2(-5.1, 6.2) },
+        uHull: { value: new THREE.Vector4(3.5, 2.4, 4.93, 0.0) }, // halfX, minY, maxY, enabled
+        uHullZ: { value: new THREE.Vector2(-4.5, 5.7) },
       };
     }
     return this._hullU;
@@ -1538,14 +1538,23 @@ export class WeatherSystem {
         .replace('void main() {', `void main() {
           if (uHull.w > 0.5) {
             vec3 hl = (uHullInv * vec4(vHullW, 1.0)).xyz;
-            if (abs(hl.x) < uHull.x && hl.y > uHull.y && hl.y < uHull.z && hl.z > uHullZ.x && hl.z < uHullZ.y) discard;
+            if (((abs(hl.x) < uHull.x && hl.y > uHull.y && hl.y < uHull.z && hl.z > uHullZ.x && hl.z < uHullZ.y) || (abs(hl.x) < 4.5 && hl.y > 0.1 && hl.y < 2.52 && hl.z > -7.0 && hl.z < 7.2))) discard;
           }`);
     };
-    mat.customProgramCacheKey = () => 'hullclip-r14';
+    mat.customProgramCacheKey = () => 'hullclip-r29';
     mat.needsUpdate = true;
   }
 
+  // r29 (owner #4): every storm wall, cloud and dust sheet is cut out where the boat is, so none can sweep through a room
+  _clipStormWalls() {
+    this._stormClipped = true;
+    for (const g of [this.rainSheetsGroup, this.hurricaneWallGroup, this.derechoGroup, this.haboobGroup, ...(this.tornadoFunnels || []).map((f) => f.group)]) {
+      if (g) g.traverse((o) => { if ((o.material?.isMeshBasicMaterial || o.material?.isMeshStandardMaterial) && o.material.customProgramCacheKey() !== 'hullclip-r29') this._hullClipMaterial(o.material); });
+    }
+  }
+
   setHull(tankMatrixWorld, halfX) {
+    if (!this._stormClipped) this._clipStormWalls();
     const u = this._hullUniforms();
     u.uHullInv.value.copy(tankMatrixWorld).invert();
     u.uHull.value.x = halfX;
@@ -2464,7 +2473,7 @@ export class WeatherSystem {
       const nearHull = (x, y, z, pad) => {
         if (!hullOn) return Math.hypot(x - anchorPos.x, z - anchorPos.z) < 6.8 && y - anchorPos.y < 6.8;
         hv.set(x, y, z).applyMatrix4(hullInv);
-        return Math.abs(hv.x) < hullHalfX + pad && hv.y > -1 && hv.y < 6.2 + pad && hv.z > -5.1 - pad && hv.z < 6.2 + pad;
+        return Math.abs(hv.x) < 4.7 + pad && hv.y > -1 && hv.y < 7.2 + pad && hv.z > -11 - pad && hv.z < 10 + pad;
       };
       const updateBatch = (mesh, startIdx, maxCnt, activeCnt, isSheet, pad = 1.2) => {
         for (let i = 0; i < maxCnt; i++) {

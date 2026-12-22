@@ -1,12 +1,16 @@
-import { BODY_SCALE_X } from './dims.js?v=20261217133650';
+import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, ROOF_Y, UPPER_FLOOR_Y, STAIR1, STAIR2 } from './dims.js?v=20261222120933';
+import { SIDE_WINDOWS, FRONT_WINDOWS, FRONT_DOOR, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261222120933';
+import { makePlankTexture } from './interior-layout.js?v=20261222120933';
+import { SplashFX } from './splash.js?v=20261222120933';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261217133650';
-import { SEA_LEVEL } from '../world/ocean.js?v=20261217133650';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261222120933';
+import { SEA_LEVEL } from '../world/ocean.js?v=20261222120933';
 
 export const BOAT_TYPES = ['catamaran', 'trawler'];
 export const BOAT_LABELS = {
-  catamaran: '50ft Cruising Catamaran',
-  trawler: 'Expedition Trawler Yacht',
+  catamaran: '65ft Cruising Catamaran',
+  trawler: '65ft Expedition Trawler Yacht',
 };
 
 let _puffTex = null;
@@ -64,45 +68,34 @@ const CRUISE_SPEED_MPS = 1.8;
 export const GEAR_SPEEDS_MPS = [1.8, 4.4704, 8.0];
 export const GEAR_MPH = [4, 10, 18];
 
-// Compact 40% smaller boat (~9.6m long x 4.6m wide)
-// Below-deck quarters sit at y=0.65..2.45; waterline at FLOAT_DRAFT=1.45; Main Deck at y=2.55; Bridge at y=4.65.
+// Below-deck floor 0.35, waterline 1.45, main deck 2.55, bridge 4.95 (see dims.js).
 const FLOAT_DRAFT = 1.45;
 const SALOON_WINDOW_BOTTOM_Y = 3.22;
 
-function makeHullGeo(hw, bowZ, sternZ, yBottom, yTop, bowFlare = 0.20) {
-  const shape = new THREE.Shape();
-  shape.moveTo(0, bowZ);
-  shape.bezierCurveTo(hw * 0.50, bowZ + 0.55, hw * 0.92, bowZ + 1.65, hw, bowZ + 3.0);
-  shape.lineTo(hw, sternZ - 1.6);
-  shape.bezierCurveTo(hw * 0.98, sternZ - 0.65, hw * 0.92, sternZ - 0.2, hw * 0.84, sternZ);
-  shape.lineTo(-hw * 0.84, sternZ);
-  shape.bezierCurveTo(-hw * 0.92, sternZ - 0.2, -hw * 0.98, sternZ - 0.65, -hw, sternZ - 1.6);
-  shape.lineTo(-hw, bowZ + 3.0);
-  shape.bezierCurveTo(-hw * 0.92, bowZ + 1.65, -hw * 0.50, bowZ + 0.55, 0, bowZ);
-
-  const depth = Math.max(0.05, yTop - yBottom);
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth,
-    bevelEnabled: true,
-    bevelThickness: Math.min(0.05, depth * 0.2),
-    bevelSize: 0.035,
-    bevelSegments: 2,
-    curveSegments: 16,
-  });
-  geo.rotateX(Math.PI / 2);
-  geo.translate(0, yTop, 0);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const z = pos.getZ(i);
-    const y = pos.getY(i);
-    const t = THREE.MathUtils.clamp((y - yBottom) / depth, 0, 1);
-    const xTaper = yBottom < 1.2 ? 0.58 + 0.42 * t : 1.0;
-    pos.setX(i, pos.getX(i) * xTaper);
-    const bowLift = z < bowZ + 2.2 ? ((bowZ + 2.2 - z) / 2.2) * bowFlare * t : 0;
-    pos.setY(i, y + bowLift);
-  }
-  geo.computeVertexNormals();
-  return geo;
+// Hull skin lofted through rows of heights. `half` is the starboard outline from bow to stern as [x, z]; every row can be
+// narrower and have its bow pulled back (rake), which gives a real stem and chine instead of a straight-sided block.
+function loftHull(half, rows, { cx = 0, shoulderZ, bowZ, sheer = 0, capTop = false, capBottom = false } = {}) {
+  const port = half.filter(([x]) => x > 0.001).map(([x, z]) => [-x, z]).reverse();
+  const ring = [...half, ...port], n = ring.length, pos = [], idx = [], uv = [];
+  const place = (x, z, row) => {
+    const f = THREE.MathUtils.clamp((shoulderZ - z) / (shoulderZ - bowZ), 0, 1);
+    return [cx + x * row.w * (1 - (row.pinch || 0) * f), row.y + sheer * f * f * (row.lift || 0), z + (row.rake || 0) * f];
+  };
+  rows.forEach((row) => { for (let i = 0; i <= n; i++) { const [x, z] = ring[i % n]; pos.push(...place(x, z, row)); uv.push(i / n, row.y); } });
+  const w = n + 1;
+  for (let k = 0; k < rows.length - 1; k++) for (let i = 0; i < n; i++) { const a = k * w + i, b = a + 1, c = a + w, d = c + 1; idx.push(a, c, b, b, c, d); }
+  const cap = (row, up) => {
+    const base = pos.length / 3; ring.forEach(([x, z]) => { const p = place(x, z, row); pos.push(...p); uv.push(p[0] / 4, p[2] / 4); });
+    for (const t of THREE.ShapeUtils.triangulateShape(ring.map(([x, z]) => new THREE.Vector2(x, z)), [])) idx.push(...(up ? [base + t[0], base + t[1], base + t[2]] : [base + t[0], base + t[2], base + t[1]]));
+  };
+  if (capTop) cap(rows[rows.length - 1], true); if (capBottom) cap(rows[0], false);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  return toCreasedNormals(g, 0.7);
+}
+// Smooth bow curve from the stem to full beam, then straight sides to the transom
+function hullOutline(hw, bowZ, shoulderZ, sternZ, fullness = 0.62) {
+  const c = new THREE.CubicBezierCurve(new THREE.Vector2(0, bowZ), new THREE.Vector2(hw * fullness * 0.72, bowZ + (shoulderZ - bowZ) * 0.16), new THREE.Vector2(hw * 0.995, bowZ + (shoulderZ - bowZ) * 0.55), new THREE.Vector2(hw, shoulderZ));
+  return [...c.getPoints(18).map((p) => [Math.max(0, p.x), p.y]), [hw, sternZ - 0.5], [hw - 0.14, sternZ - 0.12], [hw - 0.42, sternZ]];
 }
 
 export class HouseTank {
@@ -173,6 +166,7 @@ export class HouseTank {
 
     this._initParticles();
     this._rebuildVessel(this.boatType);
+    this.splash = new SplashFX(this.group);
   }
 
   _initParticles() {
@@ -184,7 +178,7 @@ export class HouseTank {
       this.scene.add(sp);
       this.smokeClouds.push(sp);
     }
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 30; i++) {
       const sp = makePuffSprite(0xeef6ff, 0.7 + Math.random() * 0.45, 0);
       sp.visible = false;
       sp.userData.life = 0;
@@ -226,9 +220,7 @@ export class HouseTank {
     const stripeMat = new THREE.MeshStandardMaterial({ color: P.stripe, roughness: 0.34, metalness: 0.14 });
     const antifoul = new THREE.MeshStandardMaterial({ color: P.anti, roughness: 0.65, metalness: 0.08 });
     const teak = new THREE.MeshStandardMaterial({
-      map: this.textures.wood,
-      normalMap: this.textures.woodNormal,
-      normalScale: new THREE.Vector2(0.75, 0.75),
+      map: (this._plankTex ||= makePlankTexture(['#e6cfae', '#efdcc0', '#dcc29c', '#e9d3b4'], '#2b2622', 18, 6)),
       color: P.wood,
       roughness: 0.68,
       metalness: 0.04,
@@ -292,219 +284,131 @@ export class HouseTank {
       }
     };
 
-    // --- 1. COMPACT 40% SMALLER HULLS (Beam ~4.6m, Length ~9.6m, deck top y=2.48 strictly below interior MAIN_DECK=2.55!) ---
-    if (type === 'catamaran') {
-      const hLow = makeHullGeo(0.76, -4.95, 4.55, 0.0, 1.38, 0.18);
-      const hMid = makeHullGeo(0.77, -4.95, 4.55, 1.38, 1.56, 0.18);
-      const hTop = makeHullGeo(0.78, -4.95, 4.55, 1.56, 2.48, 0.18);
-      for (const side of [-1, 1]) {
-        const hx = side * 1.54;
-        add(hLow, antifoul, hx, 0, 0, 0, 0, 0, true, this.lowerHullGroup);
-        add(hMid, stripeMat, hx, 0, 0, 0, 0, 0, true, this.lowerHullGroup);
-        add(hTop, gelcoat, hx, 0, 0, 0, 0, 0, true, this.lowerHullGroup);
-        // Teak foredeck walking strip + foredeck hatch + cleats + winch
-        add(new THREE.BoxGeometry(0.95, 0.04, 2.45), teak, hx, 2.50, -3.02, 0, 0, 0, false);
-        addDeckHatch(hx, 2.52, -2.85, 0.50, 0.46);
-        addCleat(hx + side * 0.44, 2.52, -4.05);
-        addCleat(hx + side * 0.56, 2.52, 0.25);
-        addWinch(hx + side * 0.48, 2.52, 2.55);
-        // Aft teak swim steps + stainless boarding ladder (port side fixed, starboard side connects to swim gate!)
-        add(new THREE.BoxGeometry(1.02, 0.06, 0.42), teak, hx, 2.08, 4.02, 0, 0, 0, false);
-        add(new THREE.BoxGeometry(0.98, 0.06, 0.42), teak, hx, 1.72, 4.38, 0, 0, 0, false);
-        for (const lx of [-0.18, 0.18]) {
-          add(new THREE.CylinderGeometry(0.015, 0.015, 1.15, 6), railMat, hx + lx, 1.38, 4.62, 0, 0, 0, false);
-        }
-        for (let r = 0; r < 4; r++) {
-          add(new THREE.CylinderGeometry(0.012, 0.012, 0.36, 6), railMat, hx, 0.95 + r * 0.28, 4.62, 0, 0, Math.PI / 2, false);
-        }
-        // Rub-rail, side fenders (4 per side) & brass porthole rings for below-deck cabins
-        add(new THREE.BoxGeometry(0.07, 0.07, 8.8), darkTrim, hx + side * 0.79, 2.44, -0.1, 0, 0, 0, false);
-        for (const fz of [-2.4, -0.6, 1.2, 3.0]) {
-          add(new THREE.CapsuleGeometry(0.09, 0.34, 6, 8), fenderMat, hx + side * 0.85, 1.98, fz, 0, 0, 0, false, this.lowerHullGroup);
-          add(new THREE.CylinderGeometry(0.009, 0.009, 0.42, 6), ropeMat, hx + side * 0.83, 2.28, fz, 0, 0, 0, false, this.lowerHullGroup);
-        }
-        for (const pz of (side < 0 ? [-1.05, -0.15, 1.30] : [-1.05, 0.05, 1.15])) {
-          add(new THREE.TorusGeometry(0.205, 0.03, 10, 20), brass, hx + side * 0.79, 1.72, pz, 0, Math.PI / 2, 0, false, this.lowerHullGroup);
-        }
-        // Bow pulpit & side safety railings
-        addRailingSegment(hx + side * 0.68, -4.35, hx + side * 0.68, 3.85, 2.48, 0.94, 7);
-        addRailingSegment(hx - side * 0.34, -4.35, hx + side * 0.68, -4.35, 2.48, 0.94, 2);
-      }
-      // Forward crossbeam, bowsprit, anchor windlass + anchor + chain & trampoline nets
-      add(new THREE.BoxGeometry(3.35, 0.22, 0.28), cabinMat, 0, 2.42, -4.22);
-      add(new THREE.BoxGeometry(0.20, 0.20, 3.25), cabinMat, 0, 2.42, -3.28);
-      add(new THREE.BoxGeometry(0.28, 0.14, 0.48), railMat, 0, 2.50, -4.92, 0, 0, 0, false);
-      add(new THREE.CylinderGeometry(0.11, 0.13, 0.20, 10), darkTrim, 0, 2.60, -4.32, 0, 0, 0, false); // windlass
-      add(new THREE.BoxGeometry(0.08, 0.04, 0.52), railMat, 0, 2.54, -4.64, 0, 0, 0, false); // anchor chain
-      add(new THREE.ConeGeometry(0.14, 0.36, 4), railMat, 0, 2.34, -5.08, 0.5, 0, 0, false); // anchor fluke
-      add(new THREE.PlaneGeometry(0.96, 2.15), trampMat, -0.56, 2.44, -3.12, -Math.PI / 2, 0, 0, false);
-      add(new THREE.PlaneGeometry(0.96, 2.15), trampMat, 0.56, 2.44, -3.12, -Math.PI / 2, 0, 0, false);
-      // Bow sun-lounge cushion
-      add(new THREE.BoxGeometry(2.2, 0.18, 0.68), cabinMat, 0, 2.36, -1.96);
-      add(new THREE.BoxGeometry(2.0, 0.10, 0.56), cushion, 0, 2.50, -1.96, 0, 0, 0, false);
-    } else {
-      // Expedition Trawler Yacht — navy steel hull, Portuguese bridge, windlass, hatches, winches, cleats
-      const bowZ = -5.15;
-      const flare = 0.28;
-      add(makeHullGeo(2.34, bowZ, 4.45, 0.0, 1.38, flare), antifoul, 0, 0, 0, 0, 0, 0, true, this.lowerHullGroup);
-      add(makeHullGeo(2.36, bowZ, 4.45, 1.38, 1.60, flare), stripeMat, 0, 0, 0, 0, 0, 0, true, this.lowerHullGroup);
-      add(makeHullGeo(2.38, bowZ, 4.45, 1.60, 2.48, flare), gelcoat, 0, 0, 0, 0, 0, 0, true, this.lowerHullGroup);
-      add(new THREE.BoxGeometry(3.0, 0.04, 2.45), teak, 0, 2.50, -3.10, 0, 0, 0, false);
-      addDeckHatch(-0.78, 2.52, -2.85, 0.56, 0.50);
-      addDeckHatch(0.78, 2.52, -2.85, 0.56, 0.50);
-      // Bow anchor windlass + chain + steel anchor
-      add(new THREE.CylinderGeometry(0.14, 0.18, 0.26, 10), darkTrim, 0, 2.64, -4.15, 0, 0, 0, false);
-      add(new THREE.BoxGeometry(0.10, 0.05, 0.72), railMat, 0, 2.55, -4.55, 0, 0, 0, false);
-      add(new THREE.ConeGeometry(0.16, 0.42, 4), railMat, 0, 2.30, -5.06, 0.45, 0, 0, false);
-      // Stern swim platform + boarding ladder for trawler
-      add(new THREE.BoxGeometry(3.60, 0.08, 0.62), teak, 0, 1.78, 4.42, 0, 0, 0, false);
-      for (const lx of [0.58, 0.94]) {
-        add(new THREE.CylinderGeometry(0.015, 0.015, 1.15, 6), railMat, lx, 1.38, 4.74, 0, 0, 0, false);
-      }
-      for (let r = 0; r < 4; r++) {
-        add(new THREE.CylinderGeometry(0.012, 0.012, 0.36, 6), railMat, 0.76, 0.95 + r * 0.28, 4.74, 0, 0, Math.PI / 2, false);
-      }
-      for (const side of [-1, 1]) {
-        add(new THREE.BoxGeometry(0.08, 0.08, 8.6), darkTrim, side * 2.40, 2.44, -0.1, 0, 0, 0, false);
-        addCleat(side * 2.02, 2.52, -3.25);
-        addCleat(side * 2.12, 2.52, 0.35);
-        addWinch(side * 2.04, 2.52, 2.65);
-        for (const fz of [-2.2, -0.4, 1.3, 3.0]) {
-          add(new THREE.CapsuleGeometry(0.10, 0.36, 6, 8), fenderMat, side * 2.46, 1.98, fz, 0, 0, 0, false, this.lowerHullGroup);
-          add(new THREE.CylinderGeometry(0.009, 0.009, 0.42, 6), ropeMat, side * 2.44, 2.28, fz, 0, 0, 0, false, this.lowerHullGroup);
-        }
-        for (const pz of (side < 0 ? [-1.05, -0.15, 1.30] : [-1.05, 0.05, 1.15])) {
-          add(new THREE.TorusGeometry(0.205, 0.032, 10, 20), brass, side * 2.39, 1.72, pz, 0, Math.PI / 2, 0, false, this.lowerHullGroup);
-        }
-        addRailingSegment(side * 2.26, -2.85, side * 2.26, 3.85, 2.48, 0.96, 6);
-        addRailingSegment(side * 0.36, bowZ + 0.55, side * 2.26, -2.85, 2.48, 0.96, 3);
-      }
-      addRailingSegment(-0.36, bowZ + 0.55, 0.36, bowZ + 0.55, 2.48, 0.96, 1);
-    }
-
-    const addSlabWithHole = (x0, x1, z0, z1, hx0, hx1, hz0, hz1, yCenter, thickness, mat, cast = true) => {
-      const addRect = (ax0, ax1, az0, az1) => {
-        const w = ax1 - ax0;
-        const d = az1 - az0;
-        if (w > 0.02 && d > 0.02) add(new THREE.BoxGeometry(w, thickness, d), mat, (ax0 + ax1) * 0.5, yCenter, (az0 + az1) * 0.5, 0, 0, 0, cast);
-      };
-      addRect(x0, x1, z0, hz0);
-      addRect(x0, x1, hz1, z1);
-      addRect(x0, hx0, hz0, hz1);
-      addRect(hx1, x1, hz0, hz1);
+    // --- 1. HULL. Full beam from the grand suite to the transom; the bow is what changes between the two boats. ---
+    const LG = this.lowerHullGroup, hw = HULL.halfX, sternZ = 8.62, bodyShoulder = -6.95;
+    const isCat = type === 'catamaran';
+    const hullGlass = new THREE.MeshPhysicalMaterial({ color: 0x0c1a26, roughness: 0.06, metalness: 0.35, clearcoat: 1, envMapIntensity: 1.6 });
+    // Each piece of hull is three bands: dark underbody, waterline stripe and gelcoat topsides
+    const bands = (half, o, top = 2.48) => {
+      const A = [{ y: -0.45, w: 0.7, rake: 1.7, pinch: 0.4 }, { y: 0.0, w: 0.93, rake: 1.15, pinch: 0.28 }, { y: 0.28, w: 0.985, rake: 0.9, pinch: 0.22 }, { y: 1.36, w: 0.995, rake: 0.42, pinch: 0.1 }];
+      add(loftHull(half, A, { ...o, capBottom: true }), antifoul, 0, 0, 0, 0, 0, 0, true, LG);
+      add(loftHull(half, [A[3], { y: 1.6, w: 0.998, rake: 0.33, pinch: 0.08 }], o), stripeMat, 0, 0, 0, 0, 0, 0, true, LG);
+      add(loftHull(half, [{ y: 1.6, w: 0.998, rake: 0.33, pinch: 0.08 }, { y: 2.1, w: 1, rake: 0.14, pinch: 0.03, lift: 0.5 }, { y: top, w: 1, rake: 0, lift: 1 }], o), gelcoat, 0, 0, 0, 0, 0, 0, true, LG);
+      add(loftHull(half, [{ y: top - 0.05, w: 1.012, lift: 1 }, { y: top + 0.02, w: 1.012, lift: 1 }], o), darkTrim, 0, 0, 0, 0, 0, 0, false, LG);
     };
-
-    // --- 2. COMMON BRIDGEDECK UNDERBODY (slimmer r27 Stairwell #1 hole: X:-0.20..+0.80, Z:-1.62..-1.18) ---
-    addSlabWithHole(-2.26, 2.26, -1.775, 3.875, -0.20, 0.80, -1.62, -1.18, 2.475, 0.05, cabinMat, true);
-    // Exterior underside seal for Stairwell #1 hole (visible when viewing from outside / swimming so bridgedeck underside is solid!)
-    const holeCap = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.05, 0.46), cabinMat);
-    holeCap.position.set(0.30, 2.475, -1.40);
-    holeCap.receiveShadow = true;
-    holeCap.userData.noMerge = true;
-    holeCap.visible = false;
-    vesselRoot.add(holeCap);
-    this.bridgedeckHoleCap = holeCap;
-
-    // Stern Safety Railings (with 0.82m gap at X:+0.34..+1.16 for Stern Swim Gate!), Cleats, Coiled Ropes, Lifebuoy & Stern Tender Dinghy on Davits
-    addRailingSegment(-2.14, 3.86, 0.34, 3.86, 2.50, 0.96, 3);
-    addRailingSegment(1.16, 3.86, 2.14, 3.86, 2.50, 0.96, 1);
-    addRailingSegment(-2.14, 1.90, -2.14, 3.86, 2.50, 0.96, 2);
-    addRailingSegment(2.14, 1.90, 2.14, 3.86, 2.50, 0.96, 2);
-    addLifeRing(1.66, 3.04, 3.93, 0, 0);
-    addLifeRing(-2.20, 3.04, 2.86, 0, Math.PI / 2);
-    for (const side of [-1, 1]) {
-      addCleat(side * 2.02, 2.50, 3.70, Math.PI / 2);
-      add(new THREE.TorusGeometry(0.15, 0.036, 8, 14), ropeMat, side * 1.88, 2.56, 3.45, Math.PI / 2, 0, 0, false);
-    }
-    // Inflatable Tender Dinghy suspended on stainless stern davits (port stern X:-1.10..-0.02, Z:+4.42 — clear of swim gate!)
-    for (const dx of [-1.42, -0.28]) {
-      add(new THREE.CylinderGeometry(0.024, 0.028, 1.08, 8), railMat, dx, 2.95, 4.02, 0.35, 0, 0, false);
-      add(new THREE.CylinderGeometry(0.012, 0.012, 0.45, 6), ropeMat, dx, 2.75, 4.35, 0, 0, 0, false);
-    }
-    const dgX = -0.85, dgZ = 4.42, dgY = 2.46;
-    add(new THREE.CapsuleGeometry(0.17, 1.38, 6, 10), dinghyMat, dgX, dgY, dgZ - 0.24, 0, 0, Math.PI / 2, false);
-    add(new THREE.CapsuleGeometry(0.17, 1.38, 6, 10), dinghyMat, dgX, dgY, dgZ + 0.24, 0, 0, Math.PI / 2, false);
-    add(new THREE.BoxGeometry(1.42, 0.08, 0.46), dinghyTrim, dgX, dgY - 0.10, dgZ, 0, 0, 0, false);
-    add(new THREE.BoxGeometry(0.24, 0.04, 0.56), teak, dgX, dgY + 0.02, dgZ, 0, 0, 0, false); // rowing thwart seat
-
-    // --- 3. MAIN CABIN EXTERIOR SHELL (Y = 2.55 .. 4.58) with smaller realistic marine window cutouts ---
-    // Forward bulkhead: lower wall (Y 2.55..3.43), upper header (Y 4.15..4.46), center & corner mullions around 2 windows (X=-0.92 & +0.92, w=1.45, h=0.72)
-    add(new THREE.BoxGeometry(4.56, 0.88, 0.12), cabinMat, 0, 2.99, -1.72);
-    add(new THREE.BoxGeometry(4.56, 0.34, 0.12), cabinMat, 0, 4.32, -1.72);
-    add(new THREE.BoxGeometry(0.39, 0.72, 0.12), cabinMat, 0, 3.79, -1.72);
-    add(new THREE.BoxGeometry(0.64, 0.72, 0.12), cabinMat, -1.96, 3.79, -1.72);
-    add(new THREE.BoxGeometry(0.64, 0.72, 0.12), cabinMat, 1.96, 3.79, -1.72);
-    // Port & Starboard cabin sides: lower wall (Y 2.55..3.43), upper header (Y 4.15..4.46), mullions around 2 windows (Z=-0.68 & +0.86, w=1.18, h=0.72)
-    for (const side of [-1, 1]) {
-      const sx = side * 2.28;
-      add(new THREE.BoxGeometry(0.12, 0.88, 3.64), cabinMat, sx, 2.99, 0.10);
-      add(new THREE.BoxGeometry(0.12, 0.34, 3.64), cabinMat, sx, 4.32, 0.10);
-      add(new THREE.BoxGeometry(0.12, 0.72, 0.45), cabinMat, sx, 3.79, -1.495);
-      add(new THREE.BoxGeometry(0.12, 0.72, 0.36), cabinMat, sx, 3.79, 0.09);
-      add(new THREE.BoxGeometry(0.12, 0.72, 0.47), cabinMat, sx, 3.79, 1.685);
-    }
-    // Upper overhang cornice (top at y=4.60, strictly below BRIDGE_DECK=4.65, WITH SLIMMED r27 BRIDGE STAIRWELL HOLE #2: X:-1.60..-1.12, Z:+0.62..+1.68)
-    addSlabWithHole(-2.36, 2.36, -1.855, 3.895, -1.60, -1.12, 0.62, 1.68, 4.54, 0.12, cabinMat, true);
-    // Exterior accent fascia trim strictly outside cornice perimeter (zero z-fighting!)
-    add(new THREE.BoxGeometry(4.78, 0.052, 0.03), stripeMat, 0, 4.54, -1.875, 0, 0, 0, false);
-    add(new THREE.BoxGeometry(4.78, 0.052, 0.03), stripeMat, 0, 4.54, 3.915, 0, 0, 0, false);
-    add(new THREE.BoxGeometry(0.03, 0.052, 5.80), stripeMat, -2.38, 4.54, 1.02, 0, 0, 0, false);
-    add(new THREE.BoxGeometry(0.03, 0.052, 5.80), stripeMat, 2.38, 4.54, 1.02, 0, 0, 0, false);
-    for (const side of [-1, 1]) {
-      add(new THREE.BoxGeometry(0.18, 1.98, 0.26), cabinMat, side * 2.14, 3.52, 3.66, -0.10, 0, 0);
-      add(new THREE.BoxGeometry(0.18, 1.90, 0.16), darkTrim, side * 2.24, 3.52, -1.68);
-      add(new THREE.BoxGeometry(0.18, 1.90, 0.16), darkTrim, side * 2.24, 3.52, 1.88);
-    }
-
-    // --- 4. ROOFLESS OPEN-AIR UPPER BRIDGE COAMING & LOW YACHT WINDSCREEN (Y = 4.65 .. 5.75) ---
-    // Low perimeter bulwark coaming around the forward open-air bridge (roofless under open sky!)
-    add(new THREE.BoxGeometry(3.32, 0.56, 0.12), cabinMat, 0, 4.92, -1.52);
-    add(new THREE.BoxGeometry(0.12, 0.56, 1.45), cabinMat, -1.64, 4.92, -0.82);
-    add(new THREE.BoxGeometry(0.12, 0.56, 1.45), cabinMat, 1.64, 4.92, -0.82);
-    add(new THREE.BoxGeometry(3.36, 0.05, 0.16), stripeMat, 0, 5.20, -1.52, 0, 0, 0, false);
-    // Sleek low tinted yacht windscreen ahead of the helm (open sky above!)
-    const flyGlass = new THREE.MeshPhysicalMaterial({
-      color: 0xa8d0e6, transparent: true, opacity: 0.32, roughness: 0.05, metalness: 0.05,
-      clearcoat: 1.0, clearcoatRoughness: 0.03, reflectivity: 0.92, envMapIntensity: 1.6,
-      side: THREE.DoubleSide, depthWrite: false,
-    });
-    add(new THREE.BoxGeometry(3.20, 0.52, 0.04), flyGlass, 0, 5.46, -1.46, -0.32, 0, 0, false);
-    add(new THREE.BoxGeometry(0.04, 0.48, 1.15), flyGlass, -1.60, 5.44, -0.92, 0, 0, 0, false);
-    add(new THREE.BoxGeometry(0.04, 0.48, 1.15), flyGlass, 1.60, 5.44, -0.92, 0, 0, 0, false);
-    // Stainless windscreen grab-rail along top edge
-    add(new THREE.CylinderGeometry(0.016, 0.016, 3.24, 8), railMat, 0, 5.72, -1.36, 0, 0, Math.PI / 2, false);
-
-    // --- 5. SIGNATURE VESSEL SUPERSTRUCTURE & RIGGING (Catamaran & Trawler only, rich exterior hardware!) ---
-    if (type === 'trawler') {
-      // Classic expedition trawler signal mast, radar dome, spreader arms, crow's nest & forward life-raft canister
-      add(new THREE.CylinderGeometry(0.09, 0.14, 3.8, 10), cabinMat, 0, 6.6, 2.85);
-      add(new THREE.CylinderGeometry(0.46, 0.40, 0.44, 14), cabinMat, 0, 7.6, 2.85);
-      add(new THREE.BoxGeometry(2.1, 0.09, 0.14), cabinMat, 0, 7.9, 2.85);
-      add(new THREE.CylinderGeometry(0.36, 0.40, 0.22, 16), cabinMat, 0, 8.14, 2.85); // Radar dome
-      add(new THREE.SphereGeometry(0.14, 12, 10), cabinMat, -0.78, 8.02, 2.85); // Satcom dome
-      add(new THREE.SphereGeometry(0.10, 10, 8), cabinMat, 0.78, 8.00, 2.85); // GPS mushroom
-      add(new THREE.CapsuleGeometry(0.28, 1.15, 6, 10), whiteBandMat, 0, 4.92, -2.05, 0, 0, Math.PI / 2); // Life-raft canister
-      add(new THREE.BoxGeometry(0.06, 0.58, 0.60), darkTrim, -0.35, 4.92, -2.05, 0, 0, 0, false);
-      add(new THREE.BoxGeometry(0.06, 0.58, 0.60), darkTrim, 0.35, 4.92, -2.05, 0, 0, 0, false);
+    const deckCap = (pts) => {
+      const sh = new THREE.Shape(); pts.forEach(([x, z], i) => (i ? sh.lineTo(x, -z) : sh.moveTo(x, -z)));
+      const h = new THREE.Path(); [[STAIR1.x0, STAIR1.zTop], [STAIR1.x1, STAIR1.zTop], [STAIR1.x1, STAIR1.zBottom], [STAIR1.x0, STAIR1.zBottom]].forEach(([x, z], i) => (i ? h.lineTo(x, -z) : h.moveTo(x, -z))); sh.holes.push(h);
+      const g = new THREE.ShapeGeometry(sh); g.rotateX(-Math.PI / 2); const uv = g.attributes.uv, p = g.attributes.position; for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getX(i) / 4.4, p.getZ(i) / 2);
+      add(g, isCat ? cabinMat : teak, 0, 2.47, 0, 0, 0, 0, false, LG);
+    };
+    const mirror = (half) => [...half, ...half.filter(([x]) => x > 0.001).map(([x, z]) => [-x, z]).reverse()];
+    let bowTip;
+    if (isCat) {
+      bowTip = -10.9;
+      // Main body, then two slim wave-piercing bows and a raised centre pod that carries the foredeck
+      const body = [[0, bodyShoulder - 0.05], [hw, bodyShoulder - 0.05], [hw, sternZ - 0.5], [hw - 0.14, sternZ - 0.12], [hw - 0.42, sternZ]];
+      bands(body, { shoulderZ: -6, bowZ: -7 }); deckCap(mirror(body));
+      for (const s of [-1, 1]) {
+        const half = hullOutline(1.28, bowTip, -7.2, -6.4, 0.55), o = { cx: s * (hw - 1.28), shoulderZ: -7.2, bowZ: bowTip, sheer: 0.2 };
+        bands(half, o);
+        add(loftHull(half, [{ y: 2.47, w: 0.98, lift: 1 }, { y: 2.5, w: 0.98, lift: 1 }], { ...o, capTop: true }), teak, 0, 0, 0, 0, 0, 0, false, LG);
+        addDeckHatch(s * 3.35, 2.52, -7.55, 0.6, 0.6); addCleat(s * 3.35, 2.6, -9.3);
+      }
+      const pod = hullOutline(DECK.bowHalfX + 0.16, -9.75, -7.6, -6.6, 1.1);
+      add(loftHull(pod, [{ y: 1.86, w: 0.72, rake: 0.8 }, { y: 2.2, w: 0.96, rake: 0.2 }, { y: 2.47, w: 1 }], { shoulderZ: -7.6, bowZ: -9.75, capTop: true, capBottom: true }), gelcoat, 0, 0, 0, 0, 0, 0, true, LG);
+      // Crossbeam and nets between the pod and the bows
+      add(new THREE.CylinderGeometry(0.09, 0.09, 6.9, 12), railMat, 0, 2.52, -9.62, 0, 0, Math.PI / 2);
+      for (const s of [-1, 1]) {
+        const sh = new THREE.Shape(); [[1.95, 9.55], [3.0, 9.55], [2.75, 7.0], [2.2, 7.0]].forEach(([x, z], i) => (i ? sh.lineTo(s * x, z) : sh.moveTo(s * x, z)));
+        const g = new THREE.ShapeGeometry(sh); g.rotateX(-Math.PI / 2); add(g, trampMat, 0, 2.5, 0, 0, 0, 0, false);
+      }
+      add(new THREE.BoxGeometry(0.3, 0.1, 1.0), railMat, 0, 2.54, -9.75, 0, 0, 0, false); add(new THREE.ConeGeometry(0.15, 0.42, 4), railMat, 0, 2.34, -10.2, 0.6, 0, 0, false);
     } else {
-      // Catamaran sleek open-air aft radar arch with radar dome, satcom dome, fixed solar array & antennas
-      add(new THREE.BoxGeometry(0.20, 1.95, 0.26), cabinMat, -1.58, 5.62, 2.85, 0.14, 0, 0);
-      add(new THREE.BoxGeometry(0.20, 1.95, 0.26), cabinMat, 1.58, 5.62, 2.85, 0.14, 0, 0);
-      add(new THREE.BoxGeometry(3.38, 0.14, 0.30), cabinMat, 0, 6.62, 2.98);
-      add(new THREE.CylinderGeometry(0.36, 0.40, 0.22, 16), cabinMat, 0, 6.80, 2.98); // Radar dome
-      add(new THREE.SphereGeometry(0.13, 12, 10), cabinMat, -0.75, 6.76, 2.98); // Satcom dome
-      add(new THREE.SphereGeometry(0.09, 10, 8), cabinMat, 0.75, 6.74, 2.98); // GPS receiver
+      bowTip = -11.4;
+      const half = hullOutline(hw, bowTip, bodyShoulder, sternZ, 0.95), o = { shoulderZ: bodyShoulder, bowZ: bowTip, sheer: 0.55 };
+      bands(half, o); deckCap(mirror(half.map(([x, z]) => [x * 0.99, z])));
+      // Raised bulwark round the bow, bowsprit platform and anchor
+      add(loftHull(half.filter(([, z]) => z < -6.9), [{ y: 2.46, w: 1.0, lift: 1 }, { y: 2.8, w: 1.02, rake: -0.12, lift: 1 }], o), gelcoat, 0, 0, 0, 0, 0, 0, true, LG);
+      add(new THREE.BoxGeometry(0.62, 0.08, 1.7), teak, 0, 3.03, -11.55, 0, 0, 0, false); add(new THREE.ConeGeometry(0.2, 0.52, 4), railMat, 0, 2.6, -11.95, 0.5, 0, 0, false);
+      addRailingSegment(-0.3, -12.3, 0.3, -12.3, 3.05, 0.8, 1); for (const s of [-1, 1]) addRailingSegment(s * 0.3, -12.3, s * 0.3, -10.9, 3.05, 0.8, 2);
+    }
+    // Dark glass in the hull: a long window for the suite and ringed portholes, exactly where they are inside
+    for (const s of [-1, 1]) {
+      const hx = s * (hw + 0.012);
+      const span = SUITE_WINDOWS.map(([z, w]) => [z - w / 2, z + w / 2]), z0 = Math.min(...span.map((a) => a[0])), z1 = Math.max(...span.map((a) => a[1]));
+      add(new THREE.BoxGeometry(0.03, 0.54, z1 - z0 + 0.16), darkTrim, hx, 1.99, (z0 + z1) / 2, 0, 0, 0, false, LG); for (const [z, w] of SUITE_WINDOWS) add(new THREE.BoxGeometry(0.03, 0.44, w), hullGlass, hx + s * 0.012, 1.99, z, 0, 0, 0, false, LG);
+      for (const pz of [...(s < 0 ? PORTHOLES.port : PORTHOLES.stbd), ...PORTHOLES.engine]) {
+        add(new THREE.CylinderGeometry(0.21, 0.21, 0.03, 26), hullGlass, hx, PORTHOLE_Y, pz, 0, 0, Math.PI / 2, false, LG); add(new THREE.TorusGeometry(0.22, 0.03, 10, 26), brass, hx + s * 0.01, PORTHOLE_Y, pz, 0, Math.PI / 2, 0, false, LG);
+      }
+      // Rubbing strake, fenders, engine-room louvres and cleats
+      add(new THREE.BoxGeometry(0.09, 0.09, 15.2), darkTrim, s * (hw + 0.03), 2.4, 0.75, 0, 0, 0, false, LG);
+      for (const fz of [-2.6, 1.0, 2.6, 7.2]) { add(new THREE.CapsuleGeometry(0.13, 0.5, 6, 12), fenderMat, s * (hw + 0.17), 1.95, fz, 0, 0, 0, false, LG); add(new THREE.CylinderGeometry(0.01, 0.01, 0.5, 6), ropeMat, s * (hw + 0.13), 2.42, fz, 0, 0, 0, false, LG); }
+      for (let i = 0; i < 5; i++) add(new THREE.BoxGeometry(0.03, 0.035, 0.7), darkTrim, hx, 1.82 + i * 0.08, 6.6, 0, 0, 0, false, LG);
+      for (const cz of [-6.4, 0.2, 8.2]) addCleat(s * (hw - 0.1), 2.5, cz);
+      add(new THREE.TorusGeometry(0.17, 0.04, 8, 16), ropeMat, s * 3.9, 2.6, 8.15, Math.PI / 2, 0, 0, false);
+    }
+
+    // --- 2. STERN: wide teak swim platform, steps from the gate, ladder, davits with a tender ---
+    add(new THREE.BoxGeometry(hw * 2 - 0.5, 0.12, 1.5), gelcoat, 0, 1.62, sternZ + 0.72, 0, 0, 0, true, LG); add(new THREE.BoxGeometry(hw * 2 - 0.66, 0.03, 1.4), teak, 0, 1.695, sternZ + 0.72, 0, 0, 0, false, LG);
+    add(new THREE.BoxGeometry(1.3, 0.28, 0.62), gelcoat, 0.75, 1.84, sternZ + 0.3, 0, 0, 0, false, LG); add(new THREE.BoxGeometry(1.24, 0.03, 0.58), teak, 0.75, 1.995, sternZ + 0.3, 0, 0, 0, false, LG); add(new THREE.BoxGeometry(1.2, 0.28, 0.3), gelcoat, 0.75, 2.14, sternZ + 0.14, 0, 0, 0, false, LG); add(new THREE.BoxGeometry(1.14, 0.03, 0.28), teak, 0.75, 2.295, sternZ + 0.14, 0, 0, 0, false, LG);
+    for (const lx of [0.55, 0.95]) add(new THREE.CylinderGeometry(0.018, 0.018, 1.5, 8), railMat, lx, 1.2, sternZ + 1.52, 0, 0, 0, false, LG);
+    for (let k = 0; k < 5; k++) add(new THREE.CylinderGeometry(0.015, 0.015, 0.4, 8), railMat, 0.75, 0.6 + k * 0.25, sternZ + 1.52, 0, 0, Math.PI / 2, false, LG);
+    add(new THREE.BoxGeometry(3.4, 0.36, 0.03), stripeMat, -2.2, 2.05, sternZ + 0.01, 0, 0, 0, false, LG);
+    addLifeRing(2.6, UPPER_FLOOR_Y + 0.52, DECK.aftZ + 0.08); addLifeRing(-hw + 0.2, UPPER_FLOOR_Y + 0.52, 4.6, 0, Math.PI / 2);
+    for (const dx of [-3.3, -1.3]) { add(new THREE.CylinderGeometry(0.035, 0.045, 1.5, 8), railMat, dx, 3.0, sternZ + 0.25, 0.45, 0, 0, false); add(new THREE.CylinderGeometry(0.01, 0.01, 0.75, 6), ropeMat, dx, 3.2, sternZ + 0.62, 0, 0, 0, false); }
+    for (const dz of [-0.4, 0.4]) add(new THREE.CapsuleGeometry(0.21, 2.5, 8, 14), dinghyMat, -2.3, 2.72, sternZ + 0.78 + dz, 0, 0, Math.PI / 2);
+    add(new THREE.BoxGeometry(2.5, 0.1, 0.8), dinghyTrim, -2.3, 2.6, sternZ + 0.78, 0, 0, 0, false); for (const tx of [-2.9, -1.9]) add(new THREE.BoxGeometry(0.26, 0.04, 0.85), teak, tx, 2.84, sternZ + 0.78, 0, 0, 0, false); add(new THREE.BoxGeometry(0.28, 0.5, 0.26), darkTrim, -0.95, 2.86, sternZ + 0.78, 0, 0, 0, false);
+
+    // --- 3. CABIN SHELL: openings line up with the windows and doors inside ---
+    const Y1 = UPPER_FLOOR_Y, wTop = WIN_Y + WIN_H / 2, wBot = WIN_Y - WIN_H / 2, yT = ROOF_Y - 0.17, cx = CABIN.halfX + 0.05, cz0 = CABIN.z0 - 0.05, zf = CABIN.z0 - 0.08, zb = CABIN.z1 + 0.055;
+    const wallBox = (w, h, d, x, y, z, m = cabinMat) => { if (w > 0.02 && h > 0.02 && d > 0.02) add(new THREE.BoxGeometry(w, h, d), m, x, y, z); };
+    for (const s of [-1, 1]) {
+      wallBox(0.06, wBot - Y1 + 0.06, zb - zf, s * cx, (Y1 - 0.06 + wBot) / 2, (zf + zb) / 2); wallBox(0.06, yT - wTop, zb - zf, s * cx, (yT + wTop) / 2, (zf + zb) / 2);
+      let p = zf; for (const [z, w] of [...SIDE_WINDOWS, [zb, 0]]) { wallBox(0.06, WIN_H, z - w / 2 - p, s * cx, WIN_Y, (p + z - w / 2) / 2, darkTrim); p = z + w / 2; }
+      add(new THREE.BoxGeometry(0.03, 0.05, zb - zf), stripeMat, s * (cx + 0.045), wBot - 0.13, (zf + zb) / 2, 0, 0, 0, false);
+      add(new THREE.BoxGeometry(0.05, 0.03, zb - zf - 0.4), railMat, s * (cx + 0.09), wBot - 0.28, (zf + zb) / 2, 0, 0, 0, false); // hand rail for walking forward
+    }
+    {
+      const d0 = FRONT_DOOR.x - FRONT_DOOR.w / 2, d1 = FRONT_DOOR.x + FRONT_DOOR.w / 2, dTop = Y1 + 2.0;
+      for (const [a, b] of [[-cx, d0], [d1, cx]]) { wallBox(b - a, wBot - Y1 + 0.06, 0.06, (a + b) / 2, (Y1 - 0.06 + wBot) / 2, cz0); wallBox(b - a, yT - wTop, 0.06, (a + b) / 2, (yT + wTop) / 2, cz0); }
+      let p = -cx; for (const [x, w] of [FRONT_WINDOWS[0], [FRONT_DOOR.x, FRONT_DOOR.w], FRONT_WINDOWS[1], [cx, 0]]) { wallBox(x - w / 2 - p, WIN_H, 0.06, (p + x - w / 2) / 2, WIN_Y, cz0, darkTrim); p = x + w / 2; }
+      wallBox(FRONT_DOOR.w, yT - dTop, 0.06, FRONT_DOOR.x, (yT + dTop) / 2, cz0);
+    }
+    // Roof slab with a slim shadow line, opened for the bridge stairs
+    const slab = (y, t, m, grow) => { const x0 = -3.6 - grow, x1 = 3.6 + grow, z0 = -4.95 - grow, z1 = 5.85 + grow, a0 = STAIR2.x0 - 0.02, a1 = STAIR2.x1 + 0.02, b0 = STAIR2.zBottom - 0.2, b1 = STAIR2.zTop + 0.08; const f = (p0, p1, q0, q1) => wallBox(p1 - p0, t, q1 - q0, (p0 + p1) / 2, y, (q0 + q1) / 2, m); f(x0, x1, z0, b0); f(x0, x1, b1, z1); f(x0, a0, b0, b1); f(a1, x1, b0, b1); };
+    slab(ROOF_Y - 0.115, 0.12, cabinMat, 0); slab(ROOF_Y - 0.13, 0.035, stripeMat, 0.02);
+    // Solar panels on the roof ahead of the bridge
+    const pv = new THREE.MeshPhysicalMaterial({ color: 0x10233d, roughness: 0.16, metalness: 0.4, clearcoat: 1 });
+    for (let i = 0; i < 4; i++) { add(new THREE.BoxGeometry(1.56, 0.03, 1.5), railMat, -2.46 + i * 1.64, ROOF_Y - 0.03, -4.0, 0, 0, 0, false); add(new THREE.BoxGeometry(1.5, 0.03, 1.44), pv, -2.46 + i * 1.64, ROOF_Y - 0.022, -4.0, 0, 0, 0, false); for (let k = 1; k < 4; k++) add(new THREE.BoxGeometry(1.5, 0.004, 0.012), railMat, -2.46 + i * 1.64, ROOF_Y - 0.005, -4.72 + k * 0.36, 0, 0, 0, false); }
+
+    // --- 4. OPEN-AIR BRIDGE: low coaming and tinted windscreen, open sky above ---
+    const fz = FLY.z0 - 0.03, fx = FLY.halfX - 0.01;
+    wallBox(fx * 2 + 0.12, 0.62, 0.12, 0, ROOF_Y + 0.31, fz); for (const s of [-1, 1]) wallBox(0.12, 0.62, 1.44, s * fx, ROOF_Y + 0.31, fz + 0.72);
+    wallBox(fx * 2 + 0.2, 0.05, 0.18, 0, ROOF_Y + 0.645, fz, stripeMat);
+    const flyGlass = new THREE.MeshPhysicalMaterial({ color: 0xa8d0e6, transparent: true, opacity: 0.32, roughness: 0.05, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.03, reflectivity: 0.92, envMapIntensity: 1.6, side: THREE.DoubleSide, depthWrite: false });
+    add(new THREE.BoxGeometry(fx * 2, 0.6, 0.04), flyGlass, 0, ROOF_Y + 0.94, fz + 0.1, 0.34, 0, 0, false); for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.04, 0.5, 1.2), flyGlass, s * fx, ROOF_Y + 0.9, fz + 0.76, 0, 0, 0, false);
+    add(new THREE.CylinderGeometry(0.018, 0.018, fx * 2, 8), railMat, 0, ROOF_Y + 1.23, fz + 0.21, 0, 0, Math.PI / 2, false);
+
+    // --- 5. RADAR ARCH (both boats) and signal mast (trawler) ---
+    const ax = FLY.halfX + 0.08, az = 4.55, aTop = ROOF_Y + 2.5;
+    for (const s of [-1, 1]) { add(new THREE.BoxGeometry(0.16, 2.6, 0.5), isCat ? cabinMat : darkTrim, s * ax, ROOF_Y + 1.2, az, 0.2, 0, 0); }
+    add(new THREE.BoxGeometry(ax * 2 + 0.16, 0.16, 0.56), cabinMat, 0, aTop, az + 0.24); add(new THREE.BoxGeometry(ax * 2 + 0.2, 0.04, 0.6), stripeMat, 0, aTop - 0.05, az + 0.24, 0, 0, 0, false);
+    add(new THREE.CylinderGeometry(0.42, 0.46, 0.24, 20), cabinMat, 0, aTop + 0.2, az + 0.24); add(new THREE.SphereGeometry(0.2, 16, 12), cabinMat, -1.0, aTop + 0.24, az + 0.24); add(new THREE.SphereGeometry(0.13, 12, 10), cabinMat, 1.0, aTop + 0.19, az + 0.24);
+    if (!isCat) {
+      add(new THREE.CylinderGeometry(0.07, 0.12, 2.4, 12), cabinMat, 0, aTop + 1.4, az + 0.24); add(new THREE.BoxGeometry(1.9, 0.06, 0.1), cabinMat, 0, aTop + 1.9, az + 0.24); add(new THREE.CylinderGeometry(0.24, 0.27, 0.16, 16), cabinMat, 0, aTop + 2.62, az + 0.24);
+      add(new THREE.CapsuleGeometry(0.3, 1.2, 6, 12), whiteBandMat, 2.2, ROOF_Y + 0.33, -3.3, 0, 0, Math.PI / 2);
     }
 
     // Antennas, Navigation Lights & Blinking Masthead Beacon
-    add(new THREE.CylinderGeometry(0.01, 0.018, 1.65, 6), railMat, -1.48, 7.45, 2.98, 0, 0, -0.06, false);
-    add(new THREE.CylinderGeometry(0.01, 0.018, 1.50, 6), railMat, 1.48, 7.38, 2.98, 0, 0, 0.06, false);
-    add(new THREE.SphereGeometry(0.055, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff2b2b }), -1.72, 5.32, -1.45, 0, 0, 0, false);
-    add(new THREE.SphereGeometry(0.055, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22e568 }), 1.72, 5.32, -1.45, 0, 0, 0, false);
+    add(new THREE.CylinderGeometry(0.01, 0.018, 1.65, 6), railMat, -2.6, aTop + 0.85, az + 0.24, 0, 0, -0.06, false);
+    add(new THREE.CylinderGeometry(0.01, 0.018, 1.50, 6), railMat, 2.6, aTop + 0.8, az + 0.24, 0, 0, 0.06, false);
+    add(new THREE.SphereGeometry(0.055, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff2b2b }), -fx - 0.1, ROOF_Y + 0.5, fz + 0.2, 0, 0, 0, false);
+    add(new THREE.SphereGeometry(0.055, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22e568 }), fx + 0.1, ROOF_Y + 0.5, fz + 0.2, 0, 0, 0, false);
 
     const beaconMat = new THREE.MeshStandardMaterial({ color: 0xff3b2f, emissive: 0xff2211, emissiveIntensity: 1.4, roughness: 0.2 });
     this.beaconMesh = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), beaconMat);
-    this.beaconMesh.position.set(0, 6.95, 2.98);
+    this.beaconMesh.position.set(0, aTop + (isCat ? 0.4 : 2.8), az + 0.24);
     this.beaconMesh.userData.noMerge = true;
     vesselRoot.add(this.beaconMesh);
 
@@ -513,7 +417,7 @@ export class HouseTank {
     const panelCell = new THREE.MeshStandardMaterial({ color: 0x162944, roughness: 0.2, metalness: 0.5 });
     const buildWing = (side) => {
       const pivot = new THREE.Group();
-      pivot.position.set(side * 1.15, 6.70, 2.96);
+      pivot.position.set(side * 1.15, aTop + 0.12, az + 0.24);
       pivot.userData.noMerge = true;
       const frame = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.045, 0.72), panelFrame);
       frame.position.set(side * 0.48, 0, 0);
@@ -530,18 +434,18 @@ export class HouseTank {
     // Marine Searchlight on forward bridge coaming (L key)
     const slHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.12, 0.20, 12), darkTrim);
     slHousing.rotation.x = Math.PI / 2;
-    slHousing.position.set(0.95, 5.36, -1.56);
+    slHousing.position.set(1.5, ROOF_Y + 0.76, fz - 0.08);
     slHousing.userData.noMerge = true;
     vesselRoot.add(slHousing);
     this.searchlightLens = new THREE.Mesh(new THREE.CircleGeometry(0.09, 12), new THREE.MeshBasicMaterial({ color: 0x222933 }));
-    this.searchlightLens.position.set(0.95, 5.36, -1.67);
+    this.searchlightLens.position.set(1.5, ROOF_Y + 0.76, fz - 0.19);
     this.searchlightLens.rotation.y = Math.PI;
     this.searchlightLens.userData.noMerge = true;
     vesselRoot.add(this.searchlightLens);
     this.searchlightSpot = new THREE.SpotLight(0xfff4d6, 0, 85, Math.PI / 6.5, 0.45, 1.2);
-    this.searchlightSpot.position.set(0.95, 5.36, -1.72);
+    this.searchlightSpot.position.set(1.5, ROOF_Y + 0.76, fz - 0.24);
     const slTarget = new THREE.Object3D();
-    slTarget.position.set(0.95, 2.0, -30);
+    slTarget.position.set(1.5, 2.0, -34);
     vesselRoot.add(slTarget);
     this.searchlightSpot.target = slTarget;
     vesselRoot.add(this.searchlightSpot);
@@ -552,20 +456,21 @@ export class HouseTank {
       beamGeo,
       new THREE.MeshBasicMaterial({ color: 0xfff0cc, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
     );
-    this.searchlightBeam.position.set(0.95, 5.36, -1.72);
+    this.searchlightBeam.position.set(1.5, ROOF_Y + 0.76, fz - 0.24);
     this.searchlightBeam.visible = false;
     this.searchlightBeam.userData.noMerge = true;
     vesselRoot.add(this.searchlightBeam);
 
     try {
-      mergeStaticMeshes(vesselRoot, (obj) => !!obj.userData?.noMerge || obj.isLight);
-    } catch {}
+      mergeStaticMeshes(vesselRoot); mergeStaticMeshes(this.lowerHullGroup);
+    } catch (e) { console.warn('hull merge skipped', e); }
 
     // Twin Spinning Brass Propellers
-    const propXs = type === 'catamaran' ? [-1.54, 1.54] : [-0.85, 0.85];
+    const propXs = [-2.35, 2.35];
     for (const px of propXs) {
       const mount = new THREE.Group();
-      mount.position.set(px, 0.65, 4.48);
+      mount.position.set(px, 0.3, sternZ + 0.25);
+      mount.scale.setScalar(1.6);
       const hub = new THREE.Group();
       const boss = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.05, 0.18, 10), brass);
       boss.rotation.x = Math.PI / 2;
@@ -599,7 +504,7 @@ export class HouseTank {
   triggerSmokeScreen() {
     if (this.smokeTimer > 0) return false;
     this.smokeTimer = 9.0;
-    const base = new THREE.Vector3(0, 2.8, 4.2);
+    const base = new THREE.Vector3(0, 2.8, 8.2);
     this.group.localToWorld(base);
     for (const sp of this.smokeClouds) {
       sp.position.copy(base).add(new THREE.Vector3((Math.random() - 0.5) * 3.0, Math.random() * 1.1, (Math.random() - 0.5) * 2.2));
@@ -651,10 +556,10 @@ export class HouseTank {
     if (oc) {
       const S = this._oceanS || (this._oceanS = [{}, {}, {}, {}, {}]);
       const c0 = oc.sample(pos.x, pos.z, S[0]).y;
-      const pb = oc.sample(pos.x + forward.x * 3.8 - right.x * 1.55, pos.z + forward.z * 3.8 - right.z * 1.55, S[1]).y;
-      const sbw = oc.sample(pos.x + forward.x * 3.8 + right.x * 1.55, pos.z + forward.z * 3.8 + right.z * 1.55, S[2]).y;
-      const ps = oc.sample(pos.x - forward.x * 3.6 - right.x * 1.55, pos.z - forward.z * 3.6 - right.z * 1.55, S[3]).y;
-      const ss = oc.sample(pos.x - forward.x * 3.6 + right.x * 1.55, pos.z - forward.z * 3.6 + right.z * 1.55, S[4]).y;
+      const pb = oc.sample(pos.x + forward.x * 7.4 - right.x * 3.3, pos.z + forward.z * 7.4 - right.z * 3.3, S[1]).y;
+      const sbw = oc.sample(pos.x + forward.x * 7.4 + right.x * 3.3, pos.z + forward.z * 7.4 + right.z * 3.3, S[2]).y;
+      const ps = oc.sample(pos.x - forward.x * 7.2 - right.x * 3.3, pos.z - forward.z * 7.2 - right.z * 3.3, S[3]).y;
+      const ss = oc.sample(pos.x - forward.x * 7.2 + right.x * 3.3, pos.z - forward.z * 7.2 + right.z * 3.3, S[4]).y;
 
       const avgWaveY = (c0 * 2 + pb + sbw + ps + ss) / 6;
       const peakWaveY = Math.max(c0, pb, sbw, ps, ss);
@@ -663,8 +568,8 @@ export class HouseTank {
       const targetSeaY = Math.max(surfY, minCrestY);
 
       const rollMult = this.boatType === 'catamaran' ? 0.58 : 0.88;
-      const tgtPitch = THREE.MathUtils.clamp(Math.atan2((pb + sbw) * 0.5 - (ps + ss) * 0.5, 7.4), -0.34, 0.34);
-      const tgtRoll = THREE.MathUtils.clamp(Math.atan2((sbw + ss) * 0.5 - (pb + ps) * 0.5, 3.2) * rollMult, -0.28, 0.28);
+      const tgtPitch = THREE.MathUtils.clamp(Math.atan2((pb + sbw) * 0.5 - (ps + ss) * 0.5, 14.6), -0.34, 0.34);
+      const tgtRoll = THREE.MathUtils.clamp(Math.atan2((sbw + ss) * 0.5 - (pb + ps) * 0.5, 6.6) * rollMult, -0.28, 0.28);
       this._seaPitch = (this._seaPitch || 0) + (tgtPitch - (this._seaPitch || 0)) * Math.min(1, dt * 2.8);
       this._seaRoll = (this._seaRoll || 0) + (tgtRoll - (this._seaRoll || 0)) * Math.min(1, dt * 2.8);
 
@@ -694,11 +599,11 @@ export class HouseTank {
     this._wakeEmit = (this._wakeEmit || 0) - dt;
     if (this.speed > 0.35 && this._wakeEmit <= 0) {
       this._wakeEmit = 0.12;
-      const wakeXs = this.boatType === 'catamaran' ? [-1.54, 1.54] : [-0.85, 0.85];
+      const wakeXs = [-3.3, 0, 3.3];
       for (const wx of wakeXs) {
         const sp = this.wakeParticles.find((w) => w.userData.life <= 0);
         if (!sp) break;
-        const p = new THREE.Vector3(wx + (Math.random() - 0.5) * 0.3, 1.45, 4.65);
+        const p = new THREE.Vector3(wx + (Math.random() - 0.5) * 1.6, 1.45, HULL.sternZ + 0.3);
         this.group.localToWorld(p);
         sp.position.copy(p);
         sp.userData.life = 1.3 + Math.random() * 0.7;
@@ -722,8 +627,8 @@ export class HouseTank {
     if (this.solarWingL && this.solarWingR) {
       this.solarWingL.rotation.z = (1 - this.solarDeploy) * 0.18;
       this.solarWingR.rotation.z = -(1 - this.solarDeploy) * 0.18;
-      this.solarWingL.position.x = -0.82 - this.solarDeploy * 0.25;
-      this.solarWingR.position.x = 0.82 + this.solarDeploy * 0.25;
+      this.solarWingL.position.x = -1.7 - this.solarDeploy * 0.25;
+      this.solarWingR.position.x = 1.7 + this.solarDeploy * 0.25;
     }
 
     if (this.searchlightSpot) this.searchlightSpot.intensity = this.searchlightOn ? 18 : 0;
