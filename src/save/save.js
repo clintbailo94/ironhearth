@@ -1,4 +1,4 @@
-import { LAYOUT_VERSION } from '../tank/dims.js?v=20261222121435';
+import { LAYOUT_VERSION } from '../tank/dims.js?v=20261222123119';
 const SAVE_KEY = 'ironhearth_3d_save_v1';
 
 export function hasSavedGame() {

@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, STAIR1, STAIR2, ROOM_NAMES, boundsOverlap, deckHalfX, isIndoorSpot, roomAt } from '../tank/dims.js?v=20261222121435';
-const S1X = (STAIR1.x0 + STAIR1.x1) / 2, S2X = (STAIR2.x0 + STAIR2.x1) / 2;
+import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, ROOM_NAMES, boundsOverlap, deckHalfX, isIndoorSpot, roomAt } from '../tank/dims.js?v=20261222123119';
 const floorY_ = (f) => (f === 2 ? ROOF_Y : f === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y);
 
 export const INSIDE_PLAYER_RADIUS = 0.22; // >= 2.75x camera.near (0.08) -> zero wall clipping on lower deck!
@@ -432,37 +431,6 @@ export class PlayerController {
       this.velY = 3.2;
       this.onGround = false;
     }
-  }
-
-  climbLadder(dir) {
-    this.sound.playLadderClank();
-    if (dir === 'toHull') {
-      this.floorLevel = 0;
-      this.localPos.set(S1X, LOWER_FLOOR_Y, STAIR1.zBottom + 0.32);
-      this.yaw = Math.PI;
-    } else if (dir === 'fromHull') {
-      this.floorLevel = 1;
-      this.localPos.set(S1X, UPPER_FLOOR_Y, STAIR1.zTop - 0.32);
-      this.yaw = 0;
-    } else if (dir === 'up' || dir === 'roof') {
-      if (this.interior.doors.door_bridge_hatch && !this.interior.doors.door_bridge_hatch.open) {
-        return false; // Weatherproof bridge hatch is closed!
-      }
-      this.floorLevel = 2;
-      this.localPos.set(S2X, ROOF_Y, STAIR2.zTop + 0.34);
-      this.yaw = Math.PI;
-    } else {
-      if (this.interior.doors.door_bridge_hatch && !this.interior.doors.door_bridge_hatch.open) {
-        return false;
-      }
-      this.floorLevel = 1;
-      this.localPos.set(S2X, UPPER_FLOOR_Y, STAIR2.zBottom - 0.34);
-      this.yaw = 0;
-    }
-    this.velY = 0;
-    this.onGround = true;
-    this.ensureUnstuck();
-    return true;
   }
 
   // r27 (owner #12): Enter ocean swimming mode from the stern swim gate (ONLY when boat is STOPPED!)

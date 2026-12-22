@@ -2,8 +2,8 @@
 // bedroom, wet room, reading nook, entertainment room, storage, engine room), main deck (galley, dinette, saloon, indoor
 // helm, side decks, foredeck lounge, big aft patio) and the open-air bridge. Pieces that existed before are placed with place().
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y as Y0, UPPER_FLOOR_Y as Y1, ROOF_Y as Y2, LOW, CABIN, DECK, FLY, STAIR1, STAIR2, deckHalfX } from './dims.js?v=20261222121435';
-import { makeHerringboneCarpetTex, makePaintingTex } from './interior.js?v=20261222121435';
+import { LOWER_FLOOR_Y as Y0, UPPER_FLOOR_Y as Y1, ROOF_Y as Y2, LOW, CABIN, DECK, FLY, STAIR1, STAIR2, deckHalfX } from './dims.js?v=20261222123119';
+import { makeHerringboneCarpetTex, makePaintingTex } from './interior.js?v=20261222123119';
 
 const CEIL0 = 2.43;          // underside of the ceiling below deck
 const CEIL1 = Y2 - 0.19;     // underside of the cabin ceiling
@@ -302,7 +302,6 @@ export function buildLayout(I) {
 
     stairs(STAIR1, Y0, Y1, X.walnut);
     const g = cyl(0.016, 0.016, 2.6, M.brass, inner1 - 0.09, (Y0 + Y1) / 2 + 0.75, 0); g.rotation.x = Math.PI / 2 - Math.atan2(Y1 - Y0, 2.4) * -1;
-    I._addInteractable('hull_stairs_up', 'ladder', 'E: Walk / Climb Up to Main Saloon', 0.7, Y0 + 0.95, 1.45, 1.5, { dir: 'fromHull' });
 
     // Ceiling details: beams and lines of little downlights
     for (const z of [-2.0, -0.6, 2.4, 3.8]) box(HX * 2 - 0.1, 0.045, 0.09, M.darkTeak, 0, CEIL0 - 0.022, z).visible = z !== -0.6;
@@ -525,7 +524,6 @@ export function buildLayout(I) {
   // Stairwell guard on the main deck (glass, open only at the top step)
   for (const x of [STAIR1.x0 - 0.03, STAIR1.x1 + 0.03]) { box(0.02, 0.8, STAIR1.zBottom - STAIR1.zTop, M.glassPane, x, Y1 + 0.45, 0); box(0.05, 0.04, STAIR1.zBottom - STAIR1.zTop + 0.05, X.walnut, x, Y1 + 0.92, 0); solid(x - 0.025, x + 0.025, Y1, Y1 + 0.95, STAIR1.zTop, STAIR1.zBottom + 0.05); for (const z of [STAIR1.zTop, 0, STAIR1.zBottom]) cyl(0.018, 0.018, 0.92, M.brass, x, Y1 + 0.46, z); }
   box(STAIR1.x1 - STAIR1.x0, 0.8, 0.02, M.glassPane, 0.7, Y1 + 0.45, STAIR1.zBottom + 0.03); box(STAIR1.x1 - STAIR1.x0 + 0.1, 0.04, 0.05, X.walnut, 0.7, Y1 + 0.92, STAIR1.zBottom + 0.03); solid(STAIR1.x0 - 0.05, STAIR1.x1 + 0.05, Y1, Y1 + 0.95, STAIR1.zBottom + 0.005, STAIR1.zBottom + 0.055);
-  I._addInteractable('saloon_stairs_down', 'ladder', 'E: Walk / Go Downstairs to Below Deck', 0.7, Y1 + 0.85, STAIR1.zTop - 0.25, 1.4, { dir: 'toHull' });
 
   // Stairs to the bridge with a panelled side, cupboards under them
   stairs(STAIR2, Y1, Y2, X.walnut);
@@ -539,7 +537,6 @@ export function buildLayout(I) {
     for (const [z, hh] of [[2.35, 1.0], [2.85, 1.4]]) { box(0.012, hh, 0.44, X.walnut, STAIR2.x1 + 0.068, Y1 + 0.08 + hh / 2, z); sph(0.018, M.brass, STAIR2.x1 + 0.085, Y1 + 0.08 + hh * 0.6, z - 0.17); }
     const r = cyl(0.016, 0.016, 2.9, M.brass, STAIR2.x1 + 0.03, (Y1 + Y2) / 2 + 0.72, 1.9); r.rotation.x = Math.PI / 2 - Math.atan2(Y2 - Y1, 2.2);
   }
-  I._addInteractable('ladder_up', 'ladder', 'E: Walk / Climb Up to Open-Air Bridge', -2.93, Y1 + 0.95, STAIR2.zBottom - 0.2, 1.5, { dir: 'up' });
 
   // ---------------------------------------------------------------- galley (port forward) with island
   place(I._furnGalley, [-2.18, -1.56], [-3.4, cz0 + 0.62]);
@@ -670,7 +667,6 @@ export function buildLayout(I) {
     const lbl = () => (I.doors.door_bridge_hatch.open ? 'E: Close Weatherproof Bridge Hatch' : 'E: Open Weatherproof Bridge Hatch');
     I._addInteractable('int_bridge_hatch_top', 'door', lbl, hatch.x1 + 0.05, Y2 + 0.62, zc + 0.6, 2.0, { name: 'door_bridge_hatch' });
     I._addInteractable('int_bridge_hatch_bot', 'door', lbl, -2.93, Y1 + 1.75, STAIR2.zBottom + 0.5, 2.1, { name: 'door_bridge_hatch' });
-    I._addInteractable('ladder_down', 'ladder', 'E: Walk / Go Downstairs to Main Saloon', -2.93, Y2 + 0.85, STAIR2.zTop + 0.35, 1.5, { dir: 'down' });
     // Guard rail round the opening (open at the top step)
     I._addInteriorRailing(hatch.x1 + 0.04, hatch.z0, hatch.x1 + 0.04, hatch.z1, Y2, 0.92, 4); I._addInteriorRailing(hatch.x0, hatch.z0 - 0.04, hatch.x1 + 0.04, hatch.z0 - 0.04, Y2, 0.92, 2);
     solid(hatch.x1 + 0.01, hatch.x1 + 0.07, Y2, Y2 + 0.95, hatch.z0, hatch.z1); solid(hatch.x0, hatch.x1 + 0.07, Y2, Y2 + 0.95, hatch.z0 - 0.07, hatch.z0 - 0.01);

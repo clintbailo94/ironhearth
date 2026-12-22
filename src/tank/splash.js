@@ -3,8 +3,8 @@
 //  2. spray thrown up when a wave meets the bow or the side, which breaks on the cabin,
 //  3. a sheet of foamy water sliding down the glass on the side that was just hit.
 import * as THREE from 'three';
-import { CABIN, HULL, LOW, ROOF_Y, UPPER_FLOOR_Y } from './dims.js?v=20261222121435';
-import { SIDE_WINDOWS, FRONT_WINDOWS, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261222121435';
+import { CABIN, HULL, LOW, ROOF_Y, UPPER_FLOOR_Y } from './dims.js?v=20261222123119';
+import { SIDE_WINDOWS, FRONT_WINDOWS, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261222123119';
 
 const VERT = `varying vec2 vUv; varying vec3 vN; attribute vec4 aInfo; varying vec4 vInfo;
 #include <common>

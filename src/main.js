@@ -1,30 +1,30 @@
 import * as THREE from 'three';
-import { createTextureLibrary } from './textures.js?v=20261222121435';
-import { GraphicsPipeline } from './graphics/pipeline.js?v=20261222121435';
-import { SoundEngine } from './audio/sound.js?v=20261222121435';
-import { MusicPlayer } from './audio/music.js?v=20261222121435';
-import { Route } from './world/route.js?v=20261222121435';
-import { WorldSystem } from './world/world.js?v=20261222121435';
-import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js?v=20261222121435';
-import { POIManager } from './world/poi.js?v=20261222121435';
-import { HouseTank } from './tank/tank.js?v=20261222121435';
-import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js?v=20261222121435';
-import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js?v=20261222121435';
-import { BODY_SCALE_X, LAYOUT_VERSION, CABIN, HULL, isIndoorSpot } from './tank/dims.js?v=20261222121435';
-import { isPleasantWeather } from './player/player.js?v=20261222121435';
-import { DogCompanion } from './dog/dog.js?v=20261222121435';
-import { createInitialGameState, SurvivalSystem } from './systems/needs.js?v=20261222121435';
-import { EventSystem } from './systems/events.js?v=20261222121435';
-import { ZombieSystem } from './zombies/zombies.js?v=20261222121435';
-import { GameHUD } from './ui/hud.js?v=20261222121435';
-import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js?v=20261222121435';
-import { CloudSave } from './save/cloud.js?v=20261222121435';
-import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js?v=20261222121435';
-import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js?v=20261222121435';
-import { Ocean, SEA_STATES } from './world/ocean.js?v=20261222121435';
-import { SeaLifeSystem } from './world/sealife.js?v=20261222121435';
-import { DistantIslands } from './world/islands.js?v=20261222121435';
-import { WorldPanel } from './ui/worldpanel.js?v=20261222121435';
+import { createTextureLibrary } from './textures.js?v=20261222123119';
+import { GraphicsPipeline } from './graphics/pipeline.js?v=20261222123119';
+import { SoundEngine } from './audio/sound.js?v=20261222123119';
+import { MusicPlayer } from './audio/music.js?v=20261222123119';
+import { Route } from './world/route.js?v=20261222123119';
+import { WorldSystem } from './world/world.js?v=20261222123119';
+import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js?v=20261222123119';
+import { POIManager } from './world/poi.js?v=20261222123119';
+import { HouseTank } from './tank/tank.js?v=20261222123119';
+import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js?v=20261222123119';
+import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js?v=20261222123119';
+import { BODY_SCALE_X, LAYOUT_VERSION, CABIN, HULL, isIndoorSpot } from './tank/dims.js?v=20261222123119';
+import { isPleasantWeather } from './player/player.js?v=20261222123119';
+import { DogCompanion } from './dog/dog.js?v=20261222123119';
+import { createInitialGameState, SurvivalSystem } from './systems/needs.js?v=20261222123119';
+import { EventSystem } from './systems/events.js?v=20261222123119';
+import { ZombieSystem } from './zombies/zombies.js?v=20261222123119';
+import { GameHUD } from './ui/hud.js?v=20261222123119';
+import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js?v=20261222123119';
+import { CloudSave } from './save/cloud.js?v=20261222123119';
+import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js?v=20261222123119';
+import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js?v=20261222123119';
+import { Ocean, SEA_STATES } from './world/ocean.js?v=20261222123119';
+import { SeaLifeSystem } from './world/sealife.js?v=20261222123119';
+import { DistantIslands } from './world/islands.js?v=20261222123119';
+import { WorldPanel } from './ui/worldpanel.js?v=20261222123119';
 
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -518,11 +518,6 @@ function handleInteract() {
     player.triggerInteractHand('tool');
     sound.playLever();
     addLog(tank.targetMoving ? `Engaged drive — accelerating to ${gearWord()}.` : 'Pulled STOP lever — braking to a halt.', 'info');
-    return;
-  }
-  if (it.type === 'ladder') {
-    const ok = player.climbLadder(it.data.dir);
-    if (ok === false) addLog('Open the weatherproof bridge hatch first (E).', 'warn');
     return;
   }
   if (it.type === 'door') {

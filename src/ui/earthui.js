@@ -1,9 +1,9 @@
 // Real-Earth map UI: minimap (top-right) + full-screen map (M). World view from the climate/terrain
 // raster, detailed procedural tiles when zoomed in, 3,000+ real cities, search, route + ETA by gear.
 
-import { landColour, compassWord } from './mapui.js?v=20261222121435';
-import { K, CLASS_COLOURS, CLASS_PATTERN, GEAR_MPH, GEAR_MPS, SEA_MPS, wrapLon, warpLatLon, haversine } from '../world/earth.js?v=20261222121435';
-import { noise2D } from '../world/noise.js?v=20261222121435';
+import { landColour, compassWord } from './mapui.js?v=20261222123119';
+import { K, CLASS_COLOURS, CLASS_PATTERN, GEAR_MPH, GEAR_MPS, SEA_MPS, wrapLon, warpLatLon, haversine } from '../world/earth.js?v=20261222123119';
+import { noise2D } from '../world/noise.js?v=20261222123119';
 
 const TILE = 128;
 const LEVELS = [8, 16, 32, 64, 128, 256, 512, 1024];

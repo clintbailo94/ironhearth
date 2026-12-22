@@ -1,8 +1,8 @@
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, roomAt, isIndoorSpot } from './dims.js?v=20261222121435';
+import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, roomAt, isIndoorSpot } from './dims.js?v=20261222123119';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261222121435';
-import { makePuffSprite } from './tank.js?v=20261222121435';
-import { buildLayout } from './interior-layout.js?v=20261222121435';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261222123119';
+import { makePuffSprite } from './tank.js?v=20261222123119';
+import { buildLayout } from './interior-layout.js?v=20261222123119';
 
 // Which rooms are joined, and by which door (no door = always open)
 const ROOM_LINKS = [

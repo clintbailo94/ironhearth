@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { BODY_SCALE_X, HULL, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, boundsOverlap, isIndoorSpot } from '../tank/dims.js?v=20261222121435';
-import { isPleasantWeather } from '../player/player.js?v=20261222121435';
+import { BODY_SCALE_X, HULL, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, boundsOverlap, isIndoorSpot } from '../tank/dims.js?v=20261222123119';
+import { isPleasantWeather } from '../player/player.js?v=20261222123119';
 
 export class DogCompanion {
   constructor(tankGroup, scene, route, sound, textures = null) {
