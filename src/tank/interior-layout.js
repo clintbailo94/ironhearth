@@ -2,8 +2,11 @@
 // bedroom, wet room, reading nook, entertainment room, storage, engine room), main deck (galley, dinette, saloon, indoor
 // helm, side decks, foredeck lounge, big aft patio) and the open-air bridge. Pieces that existed before are placed with place().
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y as Y0, UPPER_FLOOR_Y as Y1, ROOF_Y as Y2, LOW, CABIN, DECK, FLY, STAIR1, STAIR2, deckHalfX } from './dims.js?v=20261222123119';
-import { makeHerringboneCarpetTex, makePaintingTex } from './interior.js?v=20261222123119';
+import { LOWER_FLOOR_Y as Y0, UPPER_FLOOR_Y as Y1, ROOF_Y as Y2, LOW, CABIN, DECK, FLY, STAIR1, STAIR2, deckHalfX } from './dims.js?v=20261222142838';
+import { makeHerringboneCarpetTex, makePaintingTex } from './interior.js?v=20261222142838';
+import { buildWetRoom } from './wetroom.js?v=20261222142838';
+import { makeWaterMaterial } from './effects.js?v=20261222142838';
+import { makePanelRunner, buildDetails } from './details.js?v=20261222142838';
 
 const CEIL0 = 2.43;          // underside of the ceiling below deck
 const CEIL1 = Y2 - 0.19;     // underside of the cabin ceiling
@@ -50,8 +53,8 @@ export function buildLayout(I) {
   const X = {
     gelcoat: std({ color: 0xf1efe9, roughness: 0.34, metalness: 0.04 }),
     white: std({ color: 0xf6f4ef, roughness: 0.5 }),
-    walnut: std({ map: I.textures.wood, normalMap: I.textures.woodNormal, color: 0x6b4428, roughness: 0.5, metalness: 0.04 }),
-    oak: std({ map: I.textures.wood, normalMap: I.textures.woodNormal, color: 0xcaa273, roughness: 0.56, metalness: 0.03 }),
+    walnut: std({ map: I.veneer.map, normalMap: I.veneer.normal, normalScale: new THREE.Vector2(0.35, 0.35), color: 0x9c6d4b, roughness: 0.46, metalness: 0 }),
+    oak: std({ map: I.veneer.map, normalMap: I.veneer.normal, normalScale: new THREE.Vector2(0.35, 0.35), color: 0xdcb07e, roughness: 0.5, metalness: 0 }),
     deck: std({ map: makePlankTexture(['#c89a63', '#d0a470', '#bf905a', '#c99f6c'], '#2b2622', 18, 6), roughness: 0.7 }),
     floor: std({ map: makePlankTexture(['#a9794a', '#b18354', '#9f7143', '#aa7d50'], '#5a3a20', 13, 3), roughness: 0.5, metalness: 0.02 }),
     graphite: std({ color: 0x1b2027, roughness: 0.42, metalness: 0.35 }),
@@ -74,9 +77,11 @@ export function buildLayout(I) {
     paper: std({ color: 0xf3ead6, roughness: 0.9 }),
     mirror: std({ color: 0xdfe8ee, roughness: 0.06, metalness: 1.0 }),
     fire: new THREE.MeshBasicMaterial({ color: 0xff9a3d }),
-    poolWater: new THREE.MeshPhysicalMaterial({ color: 0x49b8cf, transparent: true, opacity: 0.8, roughness: 0.06, clearcoat: 1 }),
+    poolWater: makeWaterMaterial({ color: 0x49b8cf, opacity: 0.8, hot: 1 }),
+    glowSponge: std({ color: 0xe8c46a, roughness: 0.95 }),
   };
   for (const m of [X.glow, X.glowBlue, X.glowViolet]) { m.userData.unique = true; I.accents.push({ mat: m, on: m.color.clone() }); }
+  I._woods = [X.walnut, X.oak];
   const suiteRug = std({ map: makeHerringboneCarpetTex('#b9a7b6', '#a28ea4', 5, 4), roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   const cineCarpet = std({ map: makeHerringboneCarpetTex('#2b2b3d', '#383a55', 5, 5), roughness: 0.97 });
   const deckGrip = std({ map: makeHerringboneCarpetTex('#3a424b', '#59636e', 6, 6), roughness: 0.8, metalness: 0.3 });
@@ -85,7 +90,7 @@ export function buildLayout(I) {
   // ------------------------------------------------------------------ small helpers
   // Box whose texture keeps its real-world size however long the wall or floor is
   const wall = (w, h, d, mat, x, y, z, collide = false) => {
-    const m = I._addBox(w, h, d, mat, x, y, z, collide);
+    const m = I._addBox(w, h, d, mat, x, y, z, collide); m.userData.wall = true;
     const key = Object.keys(REF).find((k) => M[k] === mat);
     const [rw, rh] = key ? REF[key] : [2, 2];
     const uv = m.geometry.attributes.uv, n = m.geometry.attributes.normal;
@@ -190,6 +195,8 @@ export function buildLayout(I) {
     }, [0, 0], [cx, cz], { rot });
   };
   const armchair = (cx, cz, y, rot, fabric, name) => sofa(cx, cz, y, 0.92, rot, fabric, { name, throwOn: false, depth: 0.84 });
+  // Looking glass that really reflects the room (see graphics/mirrors.js)
+  const mirror = (geo, x, y, z, ry, room) => { const m = new THREE.Mesh(geo, X.mirror); m.position.set(x, y, z); m.rotation.y = ry; I.group.add(m); return I.mirrors.add(m, room); };
   const roundTable = (x, z, y, r, h, top, name) => {
     cyl(r, r, 0.045, top, x, y + h, z, 0, 0, 28); cyl(0.045, 0.06, h - 0.02, M.brass, x, y + h / 2, z); cyl(r * 0.55, r * 0.6, 0.025, M.darkMetal, x, y + 0.013, z, 0, 0, 24);
     furn(name, x - r * 0.86, x + r * 0.86, y, y + h, z - r * 0.86, z + r * 0.86);
@@ -205,6 +212,9 @@ export function buildLayout(I) {
   }, [0, 0], [x, z], { rot });
   const ceilingStrip = (w, d, x, y, z, mat = X.glow) => box(w, 0.012, d, mat, x, y, z);
   const downlights = (pts, y) => { for (const [x, z] of pts) { cyl(0.055, 0.055, 0.012, M.brass, x, y, z); cyl(0.038, 0.038, 0.014, X.glow, x, y - 0.003, z); } };
+
+  const H = { M, X, std, wall, box, add, cyl, sph, torus, cushion, solid, furn, place, plant, tray, bookRow, CEIL0 };
+  const panels = makePanelRunner(I, H); // wall panelling, see details.js
 
   // Stairs with solid sides, glowing treads and a handrail
   const stairs = (S, yb, yt, wood) => {
@@ -228,18 +238,19 @@ export function buildLayout(I) {
   const inner0 = LOW.corrX0, inner1 = LOW.lobbyX1;
   const doorH0 = 1.94;
   // Wall along X or Z with one doorway (lintel above, teak frame round it)
-  const wallX = (z, x0, x1, door = null) => {
-    const seg = (a, b) => { if (b - a > 0.02) wall(b - a, h0, 0.07, M.creamWall, (a + b) / 2, mid0, z, true); };
+  // paint: colour of the panelling on the [-, +] side of the wall (null = none)
+  const WH = 0.92;
+  const wallX = (z, x0, x1, door = null, paint = []) => {
+    const seg = (a, b) => { if (b - a > 0.02) { wall(b - a, h0, 0.07, M.creamWall, (a + b) / 2, mid0, z, true); [-1, 1].forEach((s, i) => { if (paint[i]) panels('x', Math.max(a, -HX + 0.045), Math.min(b, HX - 0.045), z + s * 0.035, s, Y0, WH, paint[i], CEIL0); }); } };
     if (!door) { seg(x0, x1); } else {
       seg(x0, door[0]); seg(door[1], x1);
       wall(door[1] - door[0], h0 - doorH0, 0.07, M.creamWall, (door[0] + door[1]) / 2, Y0 + doorH0 + (h0 - doorH0) / 2, z);
       for (const e of door) box(0.045, doorH0, 0.105, M.darkTeak, e, Y0 + doorH0 / 2, z);
       box(door[1] - door[0] + 0.045, 0.05, 0.105, M.darkTeak, (door[0] + door[1]) / 2, Y0 + doorH0, z);
     }
-    box(x1 - x0, 0.1, 0.09, M.darkTeak, (x0 + x1) / 2, Y0 + 0.05, z).visible = !door;
   };
-  const wallZ = (x, z0, z1, door = null) => {
-    const seg = (a, b) => { if (b - a > 0.02) { wall(0.07, h0, b - a, M.creamWall, x, mid0, (a + b) / 2, true); box(0.09, 0.1, b - a, M.darkTeak, x, Y0 + 0.05, (a + b) / 2); } };
+  const wallZ = (x, z0, z1, door = null, paint = []) => {
+    const seg = (a, b) => { if (b - a > 0.02) { wall(0.07, h0, b - a, M.creamWall, x, mid0, (a + b) / 2, true); [-1, 1].forEach((s, i) => { if (paint[i]) panels('z', a, b, x + s * 0.035, s, Y0, WH, paint[i], CEIL0); }); } };
     if (!door) { seg(z0, z1); return; }
     seg(z0, door[0]); seg(door[1], z1);
     wall(0.07, h0 - doorH0, door[1] - door[0], M.creamWall, x, Y0 + doorH0 + (h0 - doorH0) / 2, (door[0] + door[1]) / 2);
@@ -255,7 +266,7 @@ export function buildLayout(I) {
     // Oak planks along the corridor and lobby
     wall(inner0 * -1 + LOW.corrX1 + 0.02, 0.012, LOW.engZ - LOW.suiteZ - 0.08, X.floor, (inner0 + LOW.corrX1) / 2, Y0 + 0.006, (LOW.engZ + LOW.suiteZ) / 2);
     wall(inner1 - LOW.corrX1 - 0.02, 0.012, LOW.engZ - STAIR1.zBottom - 0.04, X.floor, (inner1 + LOW.corrX1) / 2 + 0.01, Y0 + 0.006, (LOW.engZ + STAIR1.zBottom) / 2);
-    I._addFloorWithHole(-HX, HX, LOW.z0, LOW.z1, STAIR1.x0, STAIR1.x1, STAIR1.zTop, STAIR1.zBottom, CEIL0 + 0.015, 0.03, M.warmCeiling);
+    I._addFloorWithHole(-HX, HX, LOW.z0, LOW.z1, STAIR1.x0, STAIR1.x1, STAIR1.zTop, STAIR1.zBottom, CEIL0 + 0.015, 0.03, M.warmCeiling, 1);
 
     // Hull sides with portholes, wide windows in the suite
     const side = (s, z0, z1, holes) => {
@@ -275,17 +286,21 @@ export function buildLayout(I) {
       solid(x - 0.05, x + 0.05, Y0, CEIL0, LOW.z0, LOW.suiteZ);
       SUITE_WINDOWS.forEach(([z, w], i) => I._addWindow(`${s < 0 ? 'Port' : 'Starboard'} Suite Window ${i + 1}`, x, wy, z, w, wh, Math.PI / 2, s, 1));
     }
-    wallX(LOW.z0, -HX, HX); wallX(LOW.z1, -HX, HX);
+    wallX(LOW.z0, -HX, HX, null, [null, 'white']); wallX(LOW.z1, -HX, HX);
+    for (const [s, a, b, k] of [[-1, LOW.z0, LOW.suiteZ, 'white'], [1, LOW.z0, LOW.suiteZ, 'white'], [-1, LOW.suiteZ, LOW.bedZ, 'sage'], [-1, LOW.wetZ, LOW.engZ, 'navy'], [1, LOW.suiteZ, LOW.cineZ, 'navy'], [1, LOW.cineZ, LOW.engZ, 'white']]) panels('z', a + 0.035, b - 0.035, s * (HX - 0.045), -s, Y0, WH, k, CEIL0);
 
     // Room walls
-    wallX(LOW.suiteZ, -HX, HX, [-0.88, -0.02]);
+    // (the walls that face several rooms are panelled room by room)
+    wallX(LOW.suiteZ, -HX, HX, [-0.88, -0.02], ['white', null]);
     wallX(LOW.engZ, -HX, HX, [-0.88, -0.02]);
-    wallZ(inner0, LOW.suiteZ, LOW.bedZ, [-0.35, 0.42]);
-    wallZ(inner0, LOW.bedZ, LOW.wetZ, [1.75, 2.45]);
-    wallX(LOW.bedZ, -HX, inner0); wallX(LOW.wetZ, -HX, inner0);
-    wallZ(inner1, LOW.suiteZ, LOW.cineZ, [1.28, 2.0]);
-    wallZ(inner1, LOW.cineZ, LOW.engZ, [2.45, 3.2]);
-    wallX(LOW.cineZ, inner1, HX);
+    panels('x', -HX + 0.045, inner0 - 0.035, LOW.suiteZ + 0.035, 1, Y0, WH, 'sage', CEIL0); panels('x', 0.0, inner1 - 0.035, LOW.suiteZ + 0.035, 1, Y0, WH, 'white', CEIL0);
+    panels('x', -HX + 0.045, inner0, LOW.engZ - 0.035, -1, Y0, WH, 'navy', CEIL0); panels('x', 0.0, inner1 - 0.035, LOW.engZ - 0.035, -1, Y0, WH, 'white', CEIL0); panels('x', inner1 + 0.035, HX - 0.045, LOW.engZ - 0.035, -1, Y0, WH, 'white', CEIL0);
+    wallZ(inner0, LOW.suiteZ, LOW.bedZ, [-0.35, 0.42], ['sage', 'white']);
+    wallZ(inner0, LOW.bedZ, LOW.wetZ, [1.75, 2.45], [null, 'white']);
+    wallX(LOW.bedZ, -HX, inner0 - 0.035, null, ['sage', null]); wallX(LOW.wetZ, -HX, inner0, null, [null, 'navy']);
+    wallZ(inner1, LOW.suiteZ, LOW.cineZ, [1.28, 2.0], ['white', 'navy']);
+    wallZ(inner1, LOW.cineZ, LOW.engZ, [2.45, 3.2], ['white', 'white']);
+    wallX(LOW.cineZ, inner1 + 0.035, HX, null, ['navy', 'white']);
     // Panelled side and end of the stairs
     wall(0.05, h0, STAIR1.zBottom - STAIR1.zTop, X.oak, STAIR1.x0 - 0.035, mid0, 0, false);
     solid(STAIR1.x0 - 0.07, STAIR1.x0 - 0.01, Y0, CEIL0, STAIR1.zTop, STAIR1.zBottom);
@@ -341,21 +356,13 @@ export function buildLayout(I) {
     // Low chest of drawers with mirror
     box(1.5, 0.72, 0.42, X.walnut, -3.3, Y0 + 0.36, LOW.bedZ - 0.26); box(1.54, 0.03, 0.45, X.oak, -3.3, Y0 + 0.735, LOW.bedZ - 0.26); furn('bedroom_dresser', -4.06, -2.54, Y0, Y0 + 0.8, LOW.bedZ - 0.49, LOW.bedZ - 0.04);
     for (const dx of [-0.5, 0, 0.5]) for (const y of [0.2, 0.52]) { box(0.46, 0.28, 0.02, X.oak, -3.3 + dx, Y0 + y, LOW.bedZ - 0.475); cyl(0.007, 0.007, 0.14, M.brass, -3.3 + dx, Y0 + y + 0.06, LOW.bedZ - 0.495, 0, Math.PI / 2); }
-    cyl(0.34, 0.34, 0.02, M.brass, -3.3, Y0 + 1.38, LOW.bedZ - 0.05, Math.PI / 2, 0, 32); cyl(0.315, 0.315, 0.022, X.mirror, -3.3, Y0 + 1.38, LOW.bedZ - 0.055, Math.PI / 2, 0, 32);
+    cyl(0.34, 0.34, 0.02, M.brass, -3.3, Y0 + 1.38, LOW.bedZ - 0.05, Math.PI / 2, 0, 32); mirror(new THREE.CircleGeometry(0.315, 40), -3.3, Y0 + 1.38, LOW.bedZ - 0.066, Math.PI, 'bedroom');
     plant(-3.88, Y0 + 0.75, LOW.bedZ - 0.26, 0.6); tray(-2.85, Y0 + 0.75, LOW.bedZ - 0.27);
     I._addFramedArt(-2.05, Y0 + 1.35, LOW.suiteZ + 0.055, 0.62, 0.44, 0, art[0]);
     wall(1.5, 0.014, 1.9, M.navyRug, -2.25, Y0 + 0.012, -0.95);
 
-    // ---------------------------------------------------------------- wet room
-    box(3.3, 0.02, 1.9, M.tile, -2.76, Y0 + 0.012, 1.9);
-    place(I._furnShower, [-2.18, 1.82], [-4.41, LOW.wetZ - 0.04]);
-    place(I._furnToilet, [-2.18, 0.96], [-4.41, 1.34]);
-    place(I._furnVanity, [-1.21, 1.82], [-2.75, LOW.wetZ - 0.04]);
-    box(0.62, 1.7, 0.03, M.tile, -1.42, Y0 + 0.85, LOW.bedZ + 0.055);
-    for (const y of [0.9, 1.15, 1.4]) cyl(0.012, 0.012, 0.5, M.chrome, -1.45, Y0 + y, LOW.bedZ + 0.11, 0, Math.PI / 2);
-    box(0.42, 0.3, 0.04, X.blush, -1.45, Y0 + 1.27, LOW.bedZ + 0.13); box(0.36, 0.28, 0.04, M.creamFabric, -1.45, Y0 + 0.78, LOW.bedZ + 0.13);
-    box(0.7, 0.03, 0.46, M.creamFabric, -2.75, Y0 + 0.03, 2.2);
-    plant(-3.3, Y0, 1.15, 0.8);
+    // ---------------------------------------------------------------- bathroom
+    buildWetRoom(I, { ...H, art });
 
     // ---------------------------------------------------------------- storage
     box(HX - inner1 - 0.1, 0.014, LOW.engZ - LOW.cineZ - 0.1, deckGrip, (HX + inner1) / 2, Y0 + 0.012, (LOW.engZ + LOW.cineZ) / 2);
@@ -420,10 +427,11 @@ export function buildLayout(I) {
     box(1.7, 0.4, 0.46, X.velvet, kx, Y0 + 0.22, kz + 1.42).visible = false;
     cushion(1.5, 0.16, 0.42, X.velvet, kx, Y0 + 0.42, kz + 1.38); box(1.46, 0.05, 0.38, X.walnut, kx, Y0 + 0.32, kz + 1.38); for (const lx of [-0.66, 0.66]) box(0.05, 0.3, 0.34, M.brass, kx + lx, Y0 + 0.15, kz + 1.38); furn('suite_bench', kx - 0.75, kx + 0.75, Y0, Y0 + 0.52, kz + 1.15, kz + 1.6);
     // Walk-in wardrobe wall (starboard aft) and dressing table
+    mirror(new THREE.PlaneGeometry(0.36, 1.7), 3.16, Y0 + 1.0, LOW.suiteZ - 0.565, Math.PI, 'suite');
     box(1.9, 2.0, 0.5, X.walnut, 3.4, Y0 + 1.0, LOW.suiteZ - 0.29); furn('suite_wardrobe', 2.45, 4.38, Y0, Y0 + 2.0, LOW.suiteZ - 0.56, LOW.suiteZ - 0.04);
-    for (let i = 0; i < 4; i++) { box(0.44, 1.86, 0.02, i === 1 ? X.mirror : X.oak, 2.69 + i * 0.47, Y0 + 1.0, LOW.suiteZ - 0.55); cyl(0.008, 0.008, 0.3, M.brass, 2.69 + i * 0.47 + (i % 2 ? -0.17 : 0.17), Y0 + 1.0, LOW.suiteZ - 0.575); }
+    for (let i = 0; i < 4; i++) { box(0.44, 1.86, 0.02, X.oak, 2.69 + i * 0.47, Y0 + 1.0, LOW.suiteZ - 0.55); cyl(0.008, 0.008, 0.3, M.brass, 2.69 + i * 0.47 + (i % 2 ? -0.17 : 0.17), Y0 + 1.0, LOW.suiteZ - 0.575); }
     box(0.42, 0.05, 1.1, X.marble, 4.18, Y0 + 0.74, -4.4); box(0.36, 0.7, 0.05, X.walnut, 4.2, Y0 + 0.36, -4.9); box(0.36, 0.7, 0.05, X.walnut, 4.2, Y0 + 0.36, -3.9); furn('dressing_table', 3.96, 4.4, Y0, Y0 + 0.78, -4.96, -3.84);
-    cyl(0.17, 0.15, 0.4, X.blush, 3.72, Y0 + 0.24, -4.4); cyl(0.24, 0.24, 0.02, X.mirror, 4.34, Y0 + 1.1, -4.72, 0, Math.PI / 2, 24); for (const [z, m] of [[-4.6, X.glowBlue], [-4.5, X.glow], [-4.2, X.blush]]) cyl(0.02, 0.026, 0.09, m, 4.2, Y0 + 0.81, z);
+    cyl(0.17, 0.15, 0.4, X.blush, 3.72, Y0 + 0.24, -4.4); cyl(0.26, 0.26, 0.02, M.brass, 4.385, Y0 + 1.14, -4.4, 0, Math.PI / 2, 32); mirror(new THREE.CircleGeometry(0.242, 40), 4.37, Y0 + 1.14, -4.4, -Math.PI / 2, 'suite'); for (const [z, m] of [[-4.6, X.glowBlue], [-4.5, X.glow], [-4.2, X.blush]]) cyl(0.02, 0.026, 0.09, m, 4.2, Y0 + 0.81, z);
     // Private lounge (port): sofa, armchair, marble table, fireplace with TV-style frame
     wall(3.0, 0.014, 3.2, suiteRug, -2.75, Y0 + 0.012, -4.8);
     sofa(-3.92, -4.85, Y0, 2.3, 3, X.blush, { name: 'suite_sofa', accent: X.velvet });
@@ -484,7 +492,7 @@ export function buildLayout(I) {
     const p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 2, p.getZ(i) / 2);
     const m = new THREE.Mesh(g, X.deck); m.position.y = Y1 - 0.07; m.receiveShadow = true; I.group.add(m);
   }
-  I._addFloorWithHole(-CX, CX, cz0, cz1, STAIR2.x0 - 0.02, STAIR2.x1 + 0.02, STAIR2.zBottom - 0.2, STAIR2.zTop + 0.08, CEIL1 + 0.015, 0.03, M.warmCeiling);
+  I._addFloorWithHole(-CX, CX, cz0, cz1, STAIR2.x0 - 0.02, STAIR2.x1 + 0.02, STAIR2.zBottom - 0.2, STAIR2.zTop + 0.08, CEIL1 + 0.015, 0.03, M.warmCeiling, 1);
   for (const z of [-3.3, -2.1, -0.9, 0.3]) box(CX * 2 - 0.1, 0.06, 0.1, X.walnut, 0, CEIL1 - 0.03, z);
   ceilingStrip(0.03, cz1 - cz0 - 0.5, -1.55, CEIL1 - 0.004, (cz0 + cz1) / 2 - 0.2); ceilingStrip(0.03, cz1 - cz0 - 0.5, 1.75, CEIL1 - 0.004, (cz0 + cz1) / 2);
   downlights([[-0.4, -3.8], [-0.4, -2.7], [-0.4, -1.5], [2.4, -1.5], [0.1, 2.6], [-1.6, 1.4]], CEIL1 - 0.006);
@@ -496,14 +504,14 @@ export function buildLayout(I) {
     wall(0.044, wBot - Y1, L, M.creamWall, x, (Y1 + wBot) / 2, (cz0 + cz1) / 2); wall(0.044, CEIL1 - wTop, L, M.creamWall, x, (CEIL1 + wTop) / 2, (cz0 + cz1) / 2);
     let p = cz0;
     for (const [z, w] of [...SIDE_WINDOWS, [cz1, 0]]) { const e = z - w / 2; if (e - p > 0.02) wall(0.044, WIN_H, e - p, M.creamWall, x, WIN_Y, (p + e) / 2); p = z + w / 2; }
-    box(0.16, 0.04, L - 0.1, X.walnut, s * (CX - 0.08), wBot - 0.02, (cz0 + cz1) / 2);
+    box(0.16, 0.04, L - 0.1, X.walnut, s * (CX - 0.08), wBot - 0.02, (cz0 + cz1) / 2); panels('z', cz0 + 0.044, cz1 - 0.055, s * (CX - 0.044), -s, Y1, wBot - Y1 - 0.055, 'white', CEIL1);
     solid(x - 0.09, x + 0.12, Y1, CEIL1, cz0 - 0.08, cz1 + 0.06);
     const nm = s < 0 ? 'Port' : 'Starboard';
     SIDE_WINDOWS.forEach(([z, w], i) => { const l = `${nm} ${['Forward', 'Middle', 'Aft'][i]} Saloon Window`; I._addWindow(l, s * (CX + 0.045), WIN_Y, z, w, WIN_H, Math.PI / 2, s, 1); if (!(s < 0 && i === 2)) I._addClosableCurtain(`curtain_${nm}_${i}`, `${nm} ${['Forward', 'Middle', 'Aft'][i]} Curtains`, s * (CX - 0.1), WIN_Y + 0.02, z, w - 0.1, WIN_H, s * -Math.PI / 2); });
   }
   {
     const z = cz0 + 0.022, d0 = FRONT_DOOR.x - FRONT_DOOR.w / 2, d1 = FRONT_DOOR.x + FRONT_DOOR.w / 2, dh = 2.0;
-    for (const [a, b] of [[-CX, d0], [d1, CX]]) { wall(b - a, wBot - Y1, 0.044, M.creamWall, (a + b) / 2, (Y1 + wBot) / 2, z); wall(b - a, CEIL1 - wTop, 0.044, M.creamWall, (a + b) / 2, (CEIL1 + wTop) / 2, z); solid(a, b, Y1, CEIL1, cz0 - 0.1, cz0 + 0.06); box(b - a, 0.04, 0.16, X.walnut, (a + b) / 2, wBot - 0.02, cz0 + 0.08); }
+    for (const [a, b] of [[-CX, d0], [d1, CX]]) { wall(b - a, wBot - Y1, 0.044, M.creamWall, (a + b) / 2, (Y1 + wBot) / 2, z); wall(b - a, CEIL1 - wTop, 0.044, M.creamWall, (a + b) / 2, (CEIL1 + wTop) / 2, z); solid(a, b, Y1, CEIL1, cz0 - 0.1, cz0 + 0.06); box(b - a, 0.04, 0.16, X.walnut, (a + b) / 2, wBot - 0.02, cz0 + 0.08); panels('x', Math.max(a, -CX + 0.044), Math.min(b, CX - 0.044), cz0 + 0.044, 1, Y1, wBot - Y1 - 0.055, 'white', CEIL1); }
     let p = -CX;
     const holes = [[FRONT_WINDOWS[0][0], FRONT_WINDOWS[0][1]], [FRONT_DOOR.x, FRONT_DOOR.w], [FRONT_WINDOWS[1][0], FRONT_WINDOWS[1][1]], [CX, 0]];
     for (const [x, w] of holes) { const e = x - w / 2; if (e - p > 0.02) wall(e - p, WIN_H, 0.044, M.creamWall, (p + e) / 2, WIN_Y, z); p = x + w / 2; }
@@ -515,7 +523,7 @@ export function buildLayout(I) {
   }
   {
     const d0 = AFT_DOOR.x - AFT_DOOR.w / 2, d1 = AFT_DOOR.x + AFT_DOOR.w / 2, dh = 2.0;
-    for (const [a, b] of [[-CX, d0], [d1, CX]]) wall(b - a, h1, 0.11, M.creamWall, (a + b) / 2, mid1, cz1, true);
+    for (const [a, b] of [[-CX, d0], [d1, CX]]) { wall(b - a, h1, 0.11, M.creamWall, (a + b) / 2, mid1, cz1, true); panels('x', Math.max(a, -CX + 0.044), Math.min(b, CX - 0.044), cz1 - 0.055, -1, Y1, WH, 'white', CEIL1); }
     wall(AFT_DOOR.w, h1 - dh, 0.11, M.creamWall, AFT_DOOR.x, Y1 + dh + (h1 - dh) / 2, cz1);
     for (const x of [d0, d1]) box(0.07, dh, 0.15, X.walnut, x, Y1 + dh / 2, cz1); box(AFT_DOOR.w + 0.07, 0.07, 0.15, X.walnut, AFT_DOOR.x, Y1 + dh, cz1);
     I._addSlidingWeatherDoor('door_cockpit', 'Aft Weather Door', AFT_DOOR.x, Y1, cz1, AFT_DOOR.w - 0.06, dh - 0.02);
@@ -611,7 +619,7 @@ export function buildLayout(I) {
   I._addInteractable('patio_lounge', 'lounge', 'E: Relax in the Patio Lounge', -3.25, Y1 + 0.6, 6.35, 1.9, { pose: 'patioLounge' });
   armchair(-1.95, 5.15, Y1, 2, X.deckCushion, 'patio_chair');
   // Fire-bowl table
-  cyl(0.5, 0.42, 0.34, X.graphite, -2.35, Y1 + 0.17, 6.5, 0, 0, 28); cyl(0.54, 0.54, 0.035, X.marble, -2.35, Y1 + 0.36, 6.5, 0, 0, 30); cyl(0.2, 0.2, 0.02, X.rubber, -2.35, Y1 + 0.378, 6.5, 0, 0, 20); I._addFlames(-2.35, Y1 + 0.385, 6.5, 0.26); furn('fire_table', -2.8, -1.9, Y1, Y1 + 0.4, 6.05, 6.95);
+  cyl(0.5, 0.42, 0.34, X.graphite, -2.35, Y1 + 0.17, 6.5, 0, 0, 28); cyl(0.54, 0.54, 0.035, X.marble, -2.35, Y1 + 0.36, 6.5, 0, 0, 30); cyl(0.2, 0.2, 0.02, X.rubber, -2.35, Y1 + 0.378, 6.5, 0, 0, 20); I._addFlames(-2.35, Y1 + 0.385, 6.5, 0.3, 0.34, true); furn('fire_table', -2.8, -1.9, Y1, Y1 + 0.4, 6.05, 6.95);
   wall(2.6, 0.014, 2.7, std({ map: makeHerringboneCarpetTex('#d9cdb6', '#8fa5ad', 4, 4), roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), -2.5, Y1 + 0.012, 6.35);
   // Outdoor dining for four
   roundTable(2.35, 5.75, Y1, 0.62, 0.74, M.teakFloor, 'patio_table');
@@ -682,7 +690,7 @@ export function buildLayout(I) {
   place(I._furnDeckChair, [-0.18, 2.52], [0.6, 5.0]);
   { // hot tub
     const x = -1.35, z = 4.76, r = 0.84;
-    cyl(r, r, 0.62, M.darkTeak, x, Y2 + 0.31, z, 0, 0, 32); torus(r - 0.06, 0.075, X.gelcoat, x, Y2 + 0.64, z, Math.PI / 2); const w = cyl(r - 0.12, r - 0.12, 0.02, X.poolWater, x, Y2 + 0.6, z, 0, 0, 32); w.userData.noMerge = true;
+    cyl(r, r, 0.62, M.darkTeak, x, Y2 + 0.31, z, 0, 0, 32); torus(r - 0.06, 0.075, X.gelcoat, x, Y2 + 0.64, z, Math.PI / 2); const w = add(new THREE.Mesh(new THREE.CircleGeometry(r - 0.11, 40).rotateX(-Math.PI / 2), X.poolWater), x, Y2 + 0.605, z); w.userData.noMerge = true; I.tubWater = X.poolWater;
     for (let i = 0; i < 18; i++) box(0.012, 0.58, 0.02, X.walnut, x + Math.cos(i / 18 * 6.283) * (r + 0.002), Y2 + 0.31, z + Math.sin(i / 18 * 6.283) * (r + 0.002)).rotation.y = -i / 18 * 6.283;
     for (const a of [0.4, 2.2, 4.0]) sph(0.09, X.navyFabric, x + Math.cos(a) * (r - 0.08), Y2 + 0.72, z + Math.sin(a) * (r - 0.08), 1.5, 0.7, 1);
     box(0.5, 0.26, 0.34, M.teakFloor, x + r + 0.22, Y2 + 0.13, z); furn('hot_tub', x - r, x + r, Y2, Y2 + 0.72, z - r, z + r); solid(x + r, x + r + 0.46, Y2, Y2 + 0.3, z - 0.17, z + 0.17);
@@ -710,6 +718,8 @@ export function buildLayout(I) {
   rail(-DECK.bowHalfX, DECK.foreZ + 0.02, DECK.bowHalfX, DECK.foreZ + 0.02, 3);
   rail(-rx, DECK.aftZ, 0.33, DECK.aftZ, 5); rail(1.17, DECK.aftZ, rx, DECK.aftZ, 3);
   solid(-DECK.halfX, 0.34, Y1, Y1 + 1.0, DECK.aftZ - 0.05, DECK.aftZ + 0.1); solid(1.16, DECK.halfX, Y1, Y1 + 1.0, DECK.aftZ - 0.05, DECK.aftZ + 0.1);
+
+  buildDetails(I, { ...H, lower });
 
   // =====================================================================================================
   // LIGHTS

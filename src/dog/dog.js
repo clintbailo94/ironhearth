@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { BODY_SCALE_X, HULL, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, boundsOverlap, isIndoorSpot } from '../tank/dims.js?v=20261222123119';
-import { isPleasantWeather } from '../player/player.js?v=20261222123119';
+import { BODY_SCALE_X, HULL, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, boundsOverlap, isIndoorSpot } from '../tank/dims.js?v=20261222142838';
+import { isPleasantWeather } from '../player/player.js?v=20261222142838';
 
 export class DogCompanion {
   constructor(tankGroup, scene, route, sound, textures = null) {
@@ -27,6 +27,15 @@ export class DogCompanion {
     this.whimperCooldown = 0;
     this.scavengeCooldown = 14;
     this.walkPhase = 0;
+    this.knees = [];
+    this.ears = [];
+    this.eyes = [];
+    this._pose = null;
+    this._yaw = null;
+    this._speed = 0;
+    this._lastPos = new THREE.Vector3();
+    this._earFlick = 0;
+    this._nextFlick = 3;
     this.isWalking = false;
     this._stuckTimer = 0;
     this._stuckAnchor = new THREE.Vector3().copy(this.localPos);
@@ -142,6 +151,7 @@ export class DogCompanion {
       const eye = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), eyeMat);
       eye.position.set(side * 0.068, 0.038, -0.125);
       this.headGroup.add(eye);
+      this.eyes.push(eye);
 
       const glint = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 6), catchlightMat);
       glint.position.set(side * 0.064, 0.046, -0.148);
@@ -155,11 +165,18 @@ export class DogCompanion {
 
     // Soft perked-floppy triangular ears (cones with slightly curved tilt)
     for (const side of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.145, 6), darkFur);
-      ear.position.set(side * 0.105, 0.125, -0.015);
+      // The ear hangs on a pivot at its root so it can flick and bounce
+      const root = new THREE.Group();
+      root.position.set(side * 0.085, 0.07, -0.01);
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.145, 14), darkFur);
+      ear.position.set(side * 0.020, 0.055, -0.005);
       ear.rotation.z = side * -0.35;
       ear.rotation.x = -0.15;
-      this.headGroup.add(ear);
+      ear.scale.z = 0.6;
+      ear.castShadow = true;
+      root.add(ear);
+      this.headGroup.add(root);
+      this.ears.push(root);
     }
 
     // Fluffy curved wagging tail
@@ -187,14 +204,24 @@ export class DogCompanion {
       const legPivot = new THREE.Group();
       legPivot.position.set(lx, ly, lz);
 
-      const upperLeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.18, 6, 8), furMat);
-      upperLeg.position.y = -0.12;
-      legPivot.add(upperLeg);
+      // Thigh, knee and shin, so the legs fold when Rusty walks, sits and lies down
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.09, 8, 12), furMat);
+      thigh.position.y = -0.06;
+      thigh.castShadow = true;
+      legPivot.add(thigh);
 
-      const paw = new THREE.Mesh(new THREE.SphereGeometry(0.046, 8, 8), creamFur);
+      const knee = new THREE.Group();
+      knee.position.y = -0.13;
+      legPivot.add(knee);
+      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.08, 8, 12), furMat);
+      shin.position.y = -0.055;
+      shin.castShadow = true;
+      knee.add(shin);
+      const paw = new THREE.Mesh(new THREE.SphereGeometry(0.046, 12, 10), creamFur);
       paw.scale.set(1.0, 0.65, 1.25);
-      paw.position.set(0, -0.255, -0.02);
-      legPivot.add(paw);
+      paw.position.set(0, -0.125, -0.02);
+      knee.add(paw);
+      this.knees.push(knee);
 
       this.bodyGroup.add(legPivot);
       this.legs.push(legPivot);
@@ -235,8 +262,15 @@ export class DogCompanion {
     return null;
   }
 
-  _canStandAt(lx, lz, fy) {
-    const r = 0.24;
+  /** Is there room for Rusty's nose and tail when he faces this way? */
+  _fits(yaw, noseOnly = false) {
+    const { x, y, z } = this.localPos;
+    const sx = Math.sin(yaw);
+    const cz = Math.cos(yaw);
+    return this._canStandAt(x - sx * 0.52, z - cz * 0.52, y, 0.07) && (noseOnly || this._canStandAt(x + sx * 0.42, z + cz * 0.42, y, 0.05));
+  }
+
+  _canStandAt(lx, lz, fy, r = 0.24) {
     const x = lx, fl = fy >= ROOF_Y - 0.3 ? 2 : fy >= UPPER_FLOOR_Y - 0.3 ? 1 : 0;
     if (boundsOverlap(x, lz, fl, r) > 0.0001) return false;
     if (this.stayIn && fl > 0 && !isIndoorSpot(x, lz, fl)) return false;
@@ -572,7 +606,7 @@ export class DogCompanion {
       const dx = this.targetLocal.x - this.localPos.x;
       const dz = this.targetLocal.z - this.localPos.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > 0.22) {
+      if (dist > 0.22 && !(dist < 0.75 && !this._fits(Math.atan2(-dx, -dz), true))) {
         const spd = 1.55;
         const stepX = (dx / dist) * spd * dt;
         const stepZ = (dz / dist) * spd * dt;
@@ -598,6 +632,7 @@ export class DogCompanion {
 
         if (moved && stepDist > 0.002 && this._stuckTimer < 0.5) {
           this.group.rotation.y = Math.atan2(-dx, -dz);
+          this._restYaw = null;
           isMoving = true;
         } else {
           // r26 (owner #16): blocked by wall or furniture -> stop walk animation & re-path or idle
@@ -639,6 +674,15 @@ export class DogCompanion {
         this._stuckTimer = 0;
         this._stuckAnchor.copy(this.localPos);
         if (this.behavior === 'window') this.group.rotation.y = 0;
+        // Settle facing a way that keeps nose and tail out of the furniture
+        const face = this._restYaw ?? this.group.rotation.y;
+        if (!this._fits(face)) {
+          for (let k = 1; k <= 12; k++) {
+            const a = face + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 6);
+            if (this._fits(a)) { this._restYaw = a; break; }
+          }
+        }
+        if (this._restYaw !== null && this._restYaw !== undefined) this.group.rotation.y = this._restYaw;
       }
 
       this.group.position.copy(this.localPos); this.group.position.x *= BODY_SCALE_X;
@@ -646,67 +690,128 @@ export class DogCompanion {
     }
     this.isWalking = isMoving;
 
-    // Animations + gentle breathing
-    const happyWag = (state.dogNeeds.happiness / 100) * 0.55 + (this.behavior === 'alert' || this.behavior === 'roof_play' ? 0.4 : 0.12);
-    this.tailPivot.rotation.y = Math.sin(t * (6 + happyWag * 8)) * happyWag;
+    this._animate(dt, t, state, player, isMoving);
+  }
+
+  /** Every pose is a set of joint angles that Rusty eases into, so nothing snaps. */
+  _animate(dt, t, state, player, isMoving) {
+    // Speed over the floor drives the legs: paws no longer slide
+    const pos = this.group.position;
+    const moved = Math.hypot(pos.x - this._lastPos.x, pos.z - this._lastPos.z);
+    const jumped = moved > 0.6 || Math.abs(pos.y - this._lastPos.y) > 0.6;
+    this._lastPos.copy(pos);
+    if (!jumped && dt > 0) this._speed += (moved / dt - this._speed) * Math.min(1, dt * 9);
+    const speed = isMoving ? this._speed : 0;
+
+    // Turn the short way round instead of flipping
+    const want = this.group.rotation.y;
+    if (this._yaw === null || jumped) this._yaw = want;
+    else {
+      const diff = Math.atan2(Math.sin(want - this._yaw), Math.cos(want - this._yaw));
+      this._yaw += diff * (1 - Math.exp(-dt * (this.behavior === 'dog_bed' ? 20 : 8)));
+    }
+    this.group.rotation.y = this._yaw;
+
+    // [bodyY, pitch, roll, headPitch, headDrop, front leg, front knee, back leg, back knee, tail lift]
+    let p = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let asleep = false;
+    let resting = false;
+    if (this.isSwimming) p = [0, 0.16, 0, -0.10, 0, 0.2, -0.4, -0.2, -0.3, -0.3];
+    else if (isMoving) p = [0, 0, 0, 0.02, 0, 0, 0, 0, 0, 0.1];
+    else if (this.behavior === 'dog_bed') { p = [-0.22, 0.04, 0.14, -0.22, 0.05, -1.35, 0.3, 1.35, 0, -0.5]; asleep = true; }
+    else if (this.behavior === 'hide_storm') { p = [-0.19, 0, 0, -0.28, 0.08, 1.42, 0, 1.40, 0, -1.0]; resting = true; }
+    else if (this.behavior === 'sleep') { p = [-0.19, 0, 0.05, -0.24, 0.10, 1.42, 0, 1.40, 0, -0.7]; asleep = true; }
+    else if (this.behavior === 'conservatory' || this.behavior === 'sit' || this.behavior === 'window'
+      || (this.behavior === 'follow' && (this._idleFor || 0) > 2.5)) {
+      p = [-0.05, 0.45, 0, -0.36, 0, -0.45, 0, 1.05, -0.7, -0.9];
+      resting = true;
+    }
+    this._idleFor = isMoving ? 0 : (this._idleFor || 0) + dt;
+    if (!this._pose || jumped) this._pose = p.slice();
+    const k = 1 - Math.exp(-dt * (isMoving ? 11 : 5));
+    for (let i = 0; i < p.length; i++) this._pose[i] += (p[i] - this._pose[i]) * k;
+    const q = this._pose;
+
+    // Look at the owner when they are near and Rusty is awake
+    let lookYaw = 0;
+    let lookPitch = 0;
+    if (!asleep && !isMoving && player?.mode === 'inside' && !this.isOutside && player.localPos) {
+      const dx = player.localPos.x - pos.x;
+      const dz = player.localPos.z - pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 3.6 && Math.abs(player.localPos.y - pos.y) < 1.2) {
+        const rel = Math.atan2(-dx, -dz) - this._yaw;
+        const a = Math.atan2(Math.sin(rel), Math.cos(rel));
+        if (Math.abs(a) < 2.0) {
+          lookYaw = THREE.MathUtils.clamp(a, -0.95, 0.95);
+          lookPitch = THREE.MathUtils.clamp(0.55 - d * 0.14, 0.05, 0.45);
+        }
+      }
+    }
+    this._lookYaw = (this._lookYaw || 0) + (lookYaw - (this._lookYaw || 0)) * (1 - Math.exp(-dt * 4));
+    this._lookPitch = (this._lookPitch || 0) + (lookPitch - (this._lookPitch || 0)) * (1 - Math.exp(-dt * 4));
+
+    // Gait: a trot, opposite corners together, longer strides when he runs
+    const amp = this.isSwimming ? 0.6 : THREE.MathUtils.clamp(0.22 + speed * 0.22, 0, 0.8);
+    const gaitWant = isMoving ? 1 : 0;
+    this._gait = (this._gait || 0) + (gaitWant - (this._gait || 0)) * (1 - Math.exp(-dt * 9));
+    const g = this._gait;
+    this.walkPhase += this.isSwimming ? dt * 11 : Math.min(24 * dt, (moved * Math.PI * 2) / (4 * 0.28 * Math.sin(Math.max(0.25, amp))));
+    const ph = this.walkPhase;
+
+    const breath = Math.sin(t * (asleep ? 1.3 : isMoving ? 5 : 2.4));
     if (this.torsoMesh) {
-      const breath = 1.0 + Math.sin(t * 2.4) * 0.028;
-      this.torsoMesh.scale.set(breath, 1.0, breath);
+      const b = 1 + breath * (asleep ? 0.035 : 0.022);
+      this.torsoMesh.scale.set(b, 1, b);
+    }
+    const bounce = g * (this.isSwimming ? 0.01 : 0.008 + speed * 0.006) * Math.abs(Math.sin(ph));
+    const shiver = this.behavior === 'hide_storm' && !isMoving ? Math.sin(t * 28) * 0.012 : 0;
+    this.bodyGroup.position.y = q[0] + bounce + (asleep ? breath * 0.003 : 0);
+    this.bodyGroup.rotation.x = q[1] + g * Math.sin(ph * 2) * 0.018;
+    this.bodyGroup.rotation.z = q[2] + g * Math.sin(ph) * 0.035 + shiver
+      + (this.isSwimming ? Math.sin(t * 3.8) * 0.04 : 0)
+      + (this.stumbleTimer > 0 ? Math.sin(this.stumbleTimer * 24) * 0.30 : 0);
+
+    // Now and then: a head tilt while he is watching you
+    const tilt = resting && !asleep ? Math.max(0, Math.sin(t * 0.43) - 0.72) * 1.1 : 0;
+    this.headGroup.position.y = 0.60 - q[4];
+    this.headGroup.rotation.x = q[3] + this._lookPitch + breath * 0.018 - g * Math.sin(ph * 2 + 0.6) * 0.045;
+    this.headGroup.rotation.y = this._lookYaw + (asleep || isMoving ? 0 : Math.sin(t * 0.31) * Math.sin(t * 0.83) * 0.22 * (lookYaw ? 0.3 : 1));
+    this.headGroup.rotation.z = tilt;
+
+    for (let i = 0; i < 4; i++) {
+      const front = i < 2;
+      const s = i === 0 || i === 3 ? 1 : -1;
+      const swing = Math.sin(ph) * s;
+      const lift = Math.max(0, Math.cos(ph) * s); // the paw is off the floor while it swings forward
+      this.legs[i].rotation.x = q[front ? 5 : 7] + g * (swing * amp + lift * (front ? 0.22 : 0.12));
+      this.knees[i].rotation.x = q[front ? 6 : 8] - g * lift * (0.35 + amp * 0.9);
     }
 
-    if (this.stumbleTimer > 0) {
-      this.bodyGroup.rotation.z = Math.sin(this.stumbleTimer * 24) * 0.30;
-      this.bodyGroup.position.y = 0;
-    } else if (this.isSwimming) {
-      // Dog-paddle posture: head, neck & top of back cleanly above water, gentle paddling bob
-      this.bodyGroup.position.y = 0;
-      this.bodyGroup.rotation.x = 0.16;
-      this.bodyGroup.rotation.z = Math.sin(t * 3.8) * 0.04;
-      this.headGroup.rotation.x = -0.10 + Math.sin(t * 3.0) * 0.04;
-    } else if (!isMoving && this.behavior === 'dog_bed') {
-      // Cozy curled/lying pose in his round dog bed: torso resting flush on cushion, legs tucked cleanly
-      this.bodyGroup.position.y = -0.22;
-      this.bodyGroup.rotation.z = 0.14;
-      this.bodyGroup.rotation.x = 0.04;
-      this.headGroup.rotation.x = 0.22 + Math.sin(t * 1.4) * 0.03;
-    } else if (!isMoving && this.behavior === 'hide_storm') {
-      // Crouched flat & shivering under the bed
-      this.bodyGroup.position.y = -0.24;
-      this.bodyGroup.rotation.z = Math.sin(t * 28) * 0.04;
-      this.bodyGroup.rotation.x = 0.08;
-      this.headGroup.rotation.x = 0.28;
-    } else if (!isMoving && this.behavior === 'sleep') {
-      this.bodyGroup.position.y = -0.20;
-      this.bodyGroup.rotation.z = 0.22;
-      this.bodyGroup.rotation.x = 0;
-      this.headGroup.rotation.x = 0.22;
-    } else if (!isMoving && (this.behavior === 'conservatory' || this.behavior === 'sit')) {
-      this.bodyGroup.position.y = -0.04;
-      this.bodyGroup.rotation.x = -0.18;
-      this.bodyGroup.rotation.z = 0;
-      this.headGroup.rotation.x = 0.12 + Math.sin(t * 2.2) * 0.05;
-    } else {
-      this.bodyGroup.position.y = 0;
-      this.bodyGroup.rotation.x = 0;
-      this.bodyGroup.rotation.z = 0;
-      this.headGroup.rotation.x = Math.sin(t * 2.5) * 0.07;
-    }
+    // Tail: wide happy sweep, quick when he is excited, still when asleep
+    const mood = state.dogNeeds.happiness / 100;
+    const excited = this.behavior === 'alert' || this.behavior === 'roof_play' || lookYaw !== 0;
+    const wagWant = asleep ? 0.02 : mood * (excited ? 0.75 : 0.35) + (excited ? 0.15 : 0.06);
+    this._wag = (this._wag || 0) + (wagWant - (this._wag || 0)) * (1 - Math.exp(-dt * 3));
+    this._wagPhase = (this._wagPhase || 0) + dt * (5 + this._wag * 9);
+    this.tailPivot.rotation.y = Math.sin(this._wagPhase) * this._wag;
+    this.tailPivot.rotation.z = Math.sin(this._wagPhase - 0.7) * this._wag * 0.35;
+    this.tailPivot.rotation.x = -q[9] * 0.5;
 
-    if (isMoving) {
-      this.walkPhase += dt * (this.isSwimming ? 15 : 11);
-      const amp = this.isSwimming ? 0.68 : 0.55;
-      this.legs[0].rotation.x = Math.sin(this.walkPhase) * amp;
-      this.legs[1].rotation.x = -Math.sin(this.walkPhase) * amp;
-      this.legs[2].rotation.x = -Math.sin(this.walkPhase) * amp;
-      this.legs[3].rotation.x = Math.sin(this.walkPhase) * amp;
-    } else if (this.behavior === 'dog_bed') {
-      // Tuck paws neatly forward/under so zero legs clip down through the cushion/mattress
-      this.legs[0].rotation.x = -1.35;
-      this.legs[1].rotation.x = -1.35;
-      this.legs[2].rotation.x = 1.35;
-      this.legs[3].rotation.x = 1.35;
-    } else {
-      for (const l of this.legs) l.rotation.x *= 0.85;
+    // Ears flick now and then and bounce with each step; eyes blink and close in sleep
+    this._nextFlick -= dt;
+    if (this._nextFlick <= 0) {
+      this._nextFlick = 2.5 + Math.random() * 5;
+      this._earFlick = 1;
+      this._flickEar = Math.random() < 0.5 ? 0 : 1;
     }
+    this._earFlick = Math.max(0, this._earFlick - dt * 3.2);
+    this.ears.forEach((ear, i) => {
+      const flick = i === this._flickEar ? Math.sin(this._earFlick * Math.PI * 3) * this._earFlick * 0.4 : 0;
+      ear.rotation.z = flick * (i ? -1 : 1);
+      ear.rotation.x = g * Math.sin(ph * 2 + 1) * 0.10 + (asleep || this.behavior === 'hide_storm' ? 0.45 : 0);
+    });
+    const blink = asleep ? 0.08 : (t * 0.27) % 1 > 0.965 ? 0.1 : 1;
+    for (const eye of this.eyes) eye.scale.y = blink;
   }
 }

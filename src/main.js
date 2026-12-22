@@ -1,33 +1,35 @@
 import * as THREE from 'three';
-import { createTextureLibrary } from './textures.js?v=20261222123119';
-import { GraphicsPipeline } from './graphics/pipeline.js?v=20261222123119';
-import { SoundEngine } from './audio/sound.js?v=20261222123119';
-import { MusicPlayer } from './audio/music.js?v=20261222123119';
-import { Route } from './world/route.js?v=20261222123119';
-import { WorldSystem } from './world/world.js?v=20261222123119';
-import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js?v=20261222123119';
-import { POIManager } from './world/poi.js?v=20261222123119';
-import { HouseTank } from './tank/tank.js?v=20261222123119';
-import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js?v=20261222123119';
-import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js?v=20261222123119';
-import { BODY_SCALE_X, LAYOUT_VERSION, CABIN, HULL, isIndoorSpot } from './tank/dims.js?v=20261222123119';
-import { isPleasantWeather } from './player/player.js?v=20261222123119';
-import { DogCompanion } from './dog/dog.js?v=20261222123119';
-import { createInitialGameState, SurvivalSystem } from './systems/needs.js?v=20261222123119';
-import { EventSystem } from './systems/events.js?v=20261222123119';
-import { ZombieSystem } from './zombies/zombies.js?v=20261222123119';
-import { GameHUD } from './ui/hud.js?v=20261222123119';
-import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js?v=20261222123119';
-import { CloudSave } from './save/cloud.js?v=20261222123119';
-import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js?v=20261222123119';
-import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js?v=20261222123119';
-import { Ocean, SEA_STATES } from './world/ocean.js?v=20261222123119';
-import { SeaLifeSystem } from './world/sealife.js?v=20261222123119';
-import { DistantIslands } from './world/islands.js?v=20261222123119';
-import { WorldPanel } from './ui/worldpanel.js?v=20261222123119';
+import { createTextureLibrary } from './textures.js?v=20261222142838';
+import { GraphicsPipeline } from './graphics/pipeline.js?v=20261222142838';
+import { SoundEngine } from './audio/sound.js?v=20261222142838';
+import { MusicPlayer } from './audio/music.js?v=20261222142838';
+import { Route } from './world/route.js?v=20261222142838';
+import { WorldSystem } from './world/world.js?v=20261222142838';
+import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js?v=20261222142838';
+import { POIManager } from './world/poi.js?v=20261222142838';
+import { HouseTank } from './tank/tank.js?v=20261222142838';
+import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js?v=20261222142838';
+import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js?v=20261222142838';
+import { BODY_SCALE_X, LAYOUT_VERSION, CABIN, HULL, isIndoorSpot } from './tank/dims.js?v=20261222142838';
+import { isPleasantWeather } from './player/player.js?v=20261222142838';
+import { DogCompanion } from './dog/dog.js?v=20261222142838';
+import { createInitialGameState, SurvivalSystem } from './systems/needs.js?v=20261222142838';
+import { EventSystem } from './systems/events.js?v=20261222142838';
+import { ZombieSystem } from './zombies/zombies.js?v=20261222142838';
+import { GameHUD } from './ui/hud.js?v=20261222142838';
+import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js?v=20261222142838';
+import { CloudSave } from './save/cloud.js?v=20261222142838';
+import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js?v=20261222142838';
+import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js?v=20261222142838';
+import { Ocean, SEA_STATES } from './world/ocean.js?v=20261222142838';
+import { SeaLifeSystem } from './world/sealife.js?v=20261222142838';
+import { DistantIslands } from './world/islands.js?v=20261222142838';
+import { WorldPanel } from './ui/worldpanel.js?v=20261222142838';
 
 const canvas = document.getElementById('game-canvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+// r30: phones draw straight to the screen, so they get the browser's own edge smoothing; computers do it in the pipeline
+const _directDraw = window.innerWidth <= 820 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || '') || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(pointer: fine)').matches);
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: _directDraw, powerPreference: 'high-performance' });
 // r13: fewer chunks are pre-built now, so a chunk can bring the first use of a
 // shader variant mid-drive (~200 ms stall). Compile in the background as soon
 // as a chunk is created (it is built ahead of the tank, before it is seen).
@@ -679,6 +681,13 @@ function handleInteract() {
   if (it.type === 'shower') {
     if (survival.takeShower()) {
       interior.triggerShowerSteam();
+      sound.playShowerSteam();
+    }
+    return;
+  }
+  if (it.type === 'bath') {
+    if (survival.takeBath()) {
+      player.startRest('bath');
       sound.playShowerSteam();
     }
     return;
@@ -1579,12 +1588,15 @@ window.__IRONHEARTH__ = {
     if (d.requireStopped && open && !tank.isStopped()) return false;
     d.open = !!open;
     if (d.kind === 'hinged') {
+      d.k = d.open ? 1 : 0;
       d.curRot = d.open ? d.rotOpen : d.rotClosed;
       d.pivot.rotation.y = d.curRot;
     } else if (d.kind === 'hatch') {
+      d.k = d.open ? 1 : 0;
       d.curRot = d.open ? d.rotOpen : d.rotClosed;
       d.pivot.rotation.z = d.curRot;
     } else if (d.kind === 'slide') {
+      d.k = d.open ? 1 : 0;
       d.curX = d.open ? d.xOpen : d.xClosed;
       d.mesh.position.x = d.curX;
     }
@@ -1839,6 +1851,7 @@ function animate(now) {
   world.interiorLampLevel = interior.getLampLevel(); // r14: cabin lamps decide indoor brightness
   world.roomLampLevel = interior.roomLampLevel;
   pipeline.interiorLampLevel = world.interiorLampLevel;
+  if (pipeline._reflectFor !== interior) { pipeline._reflectFor = interior; pipeline.collectReflective([tank.group]); }
 
   if (!paused) {
     const tempC = weather.getTemperatureC(world.activeTheme, state.dayFraction);
@@ -2063,10 +2076,14 @@ function animate(now) {
   if (interior.setLowerDeckVisible) {
     interior.setLowerDeckVisible(showLowerDeck);
   }
-  // Phones: the cabin interior (~160 meshes) is not worth drawing from the outside view
-  interior.group.visible = !(player.chaseView && pipeline.quality === 'low');
   if (player.chaseView) renderChaseView();
-  else pipeline.render();
+  else {
+    // Mirrors in the cabin (one at a time, only while you can see it; not on the lowest setting)
+    interior.mirrors.enabled = pipeline.quality !== 'low';
+    const mirrorRoom = isBelowDeckNow && phase === 'playing' ? player.getRoomId() : null;
+    if (mirrorRoom || interior.mirrors.active) { camera.updateMatrixWorld(); interior.mirrors.render(renderer, scene, camera, mirrorRoom, () => player.showInMirror(true), () => player.showInMirror(false)); }
+    pipeline.render();
+  }
   _perfTimings.renderMs = Number((performance.now() - tr0).toFixed(2));
 }
 

@@ -1,12 +1,10 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ScenePass } from './scenePass.js?v=20261222142838';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { SAOPass } from 'three/addons/postprocessing/SAOPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
 
 // Per-terrain cinematic colour grading presets (lift / gain / saturation / contrast / vignette)
 const TERRAIN_GRADES = {
@@ -52,6 +50,8 @@ const GradeVignetteGrainShader = {
     uHeatHaze: { value: 0.0 },
     uDof: { value: 0.0 },
     uSepia: { value: 0.0 },
+    uPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+    uSharp: { value: 0.22 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -75,6 +75,8 @@ const GradeVignetteGrainShader = {
     uniform float uHeatHaze;
     uniform float uDof;
     uniform float uSepia;
+    uniform vec2 uPx;
+    uniform float uSharp;
     varying vec2 vUv;
 
     float hash12(vec2 p) {
@@ -94,6 +96,13 @@ const GradeVignetteGrainShader = {
 
       vec4 texel = texture2D(tDiffuse, uv);
       vec3 col = texel.rgb;
+      // r30: gentle sharpening, held between the neighbouring colours so edges never ring or sparkle
+      if (uSharp > 0.0) {
+        vec3 a = texture2D(tDiffuse, uv + vec2(uPx.x, 0.0)).rgb, b = texture2D(tDiffuse, uv - vec2(uPx.x, 0.0)).rgb;
+        vec3 c = texture2D(tDiffuse, uv + vec2(0.0, uPx.y)).rgb, d = texture2D(tDiffuse, uv - vec2(0.0, uPx.y)).rgb;
+        vec3 lo = min(col, min(min(a, b), min(c, d))), hi = max(col, max(max(a, b), max(c, d)));
+        col = clamp(col + (col - (a + b + c + d) * 0.25) * uSharp * 2.0, lo, hi);
+      }
 
       // Lightweight edge depth-of-field / soft dreamy blur for Cinematic & Dreamy filter packs
       if (uDof > 0.01) {
@@ -167,12 +176,13 @@ const GradeVignetteGrainShader = {
 export const QUALITY_PRESETS = {
   low: {
     postFx: false,
-    sao: false,
+    ao: false,
+    samples: 0,
     bloom: false,
     bloomHalfRes: true,
     shadows: false,
     shadowSize: 512,
-    shadowEvery2ndFrame: true,
+    shadowEvery2ndFrame: false,
     maxPixelRatio: 1.0,
     renderScale: 1.0,
     envIntensity: 0.45,
@@ -180,12 +190,13 @@ export const QUALITY_PRESETS = {
   },
   medium: {
     postFx: true,
-    sao: false,
+    ao: true,
+    samples: 4,
     bloom: true,
     bloomHalfRes: true,
     shadows: true,
     shadowSize: 1024,
-    shadowEvery2ndFrame: true,
+    shadowEvery2ndFrame: false,
     maxPixelRatio: 1.25,
     renderScale: 1.0,
     envIntensity: 0.65,
@@ -193,7 +204,8 @@ export const QUALITY_PRESETS = {
   },
   high: {
     postFx: true,
-    sao: true,
+    ao: true,
+    samples: 4,
     bloom: true,
     bloomHalfRes: false,
     shadows: true,
@@ -206,7 +218,8 @@ export const QUALITY_PRESETS = {
   },
   ultra: {
     postFx: true,
-    sao: true,
+    ao: true,
+    samples: 8,
     bloom: true,
     bloomHalfRes: false,
     shadows: true,
@@ -278,23 +291,9 @@ export class GraphicsPipeline {
     });
     this.composer = new EffectComposer(this.renderer, rt);
 
-    this.renderPass = new RenderPass(this.scene, this.camera);
+    // r30: the scene itself (4x edge smoothing) plus soft contact shadows
+    this.renderPass = new ScenePass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
-
-    // Subtle SAO pass (enabled on High/Ultra)
-    this.saoPass = new SAOPass(this.scene, this.camera);
-    this.saoPass.params.output = SAOPass.OUTPUT.Default;
-    this.saoPass.params.saoBias = 0.5;
-    this.saoPass.params.saoIntensity = 0.018;
-    this.saoPass.params.saoScale = 18;
-    this.saoPass.params.saoKernelRadius = 24;
-    this.saoPass.params.saoMinResolution = 0.001;
-    this.saoPass.params.saoBlur = true;
-    this.saoPass.params.saoBlurRadius = 6;
-    this.saoPass.params.saoBlurStdDev = 4;
-    this.saoPass.params.saoBlurDepthCutoff = 0.01;
-    this.saoPass.enabled = false;
-    this.composer.addPass(this.saoPass);
 
     // Selective HDR Bloom (half-res on Medium for speed!)
     this.bloomPass = new UnrealBloomPass(
@@ -313,10 +312,6 @@ export class GraphicsPipeline {
     this.gradePass = new ShaderPass(GradeVignetteGrainShader);
     this.composer.addPass(this.gradePass);
 
-    // FXAA antialiasing pass
-    this.fxaaPass = new FXAAPass();
-    this.composer.addPass(this.fxaaPass);
-
     this.applyQuality('medium');
   }
 
@@ -331,7 +326,9 @@ export class GraphicsPipeline {
     this._lowFpsTimer = 0;
     this._highFpsTimer = 0;
 
-    this.saoPass.enabled = preset.sao;
+    this.renderPass.ao = preset.ao;
+    this.renderPass.setSamples(Math.min(preset.samples || 0, this.renderer.capabilities.maxSamples || 4));
+    this._resLevel = 0;
     this.bloomPass.enabled = preset.bloom;
     this.scene.environmentIntensity = preset.envIntensity;
 
@@ -371,38 +368,37 @@ export class GraphicsPipeline {
     this._highFpsTimer = 0;
   }
 
+  // r30: when a computer really can't keep up, give things up in the order you notice least (contact shadows, then
+  // edge smoothing from 4x to 2x, then a little resolution), and undo a step that brought nothing. The picture is
+  // never dropped to the blurry 60% any more, and it does not bounce up and down.
   updateAdaptiveResolution(dt, currentFps, onScaleChanged = null) {
     if (!this.adaptiveResEnabled) return;
-    // Phones: go lower, and change rarely - every resize reallocates buffers and causes a hitch.
-    const minScale = this.quality === 'low' ? 0.5 : 0.6;
-    if (currentFps < 45) {
-      this._lowFpsTimer += dt;
-      this._highFpsTimer = 0;
-      if (this._lowFpsTimer >= 2.5) {
+    const phone = this.quality === 'low';
+    this._fpsAvg = this._fpsAvg ? this._fpsAvg + (currentFps - this._fpsAvg) * Math.min(1, dt * 1.2) : currentFps;
+    const steps = phone
+      ? [{ s: 1 }, { s: 0.85 }, { s: 0.7 }, { s: 0.6 }, { s: 0.5 }]
+      : [{ s: 1 }, { s: 1, ao: false }, { s: 1, ao: false, ms: 2 }, { s: 0.85, ao: false, ms: 2 }, { s: 0.75, ao: false, ms: 2 }];
+    const set = (i) => {
+      const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.medium, st = steps[i];
+      this._resLevel = i; this.renderScale = Math.min(this.targetRenderScale, st.s);
+      this.renderPass.ao = preset.ao && st.ao !== false;
+      if (preset.samples) this.renderPass.setSamples(Math.min(preset.samples, st.ms || preset.samples));
+      this._applyRendererResolution(); if (onScaleChanged) onScaleChanged(this.renderScale);
+    };
+    const lvl = this._resLevel || 0;
+    if (this._fpsAvg < 34) {
+      this._lowFpsTimer += dt; this._highFpsTimer = 0;
+      if (this._lowFpsTimer >= 4 && lvl < steps.length - 1 && !this._resGaveUp) {
         this._lowFpsTimer = 0;
-        if (this.renderScale > minScale + 0.001) {
-          this._downSteps = (this._downSteps || 0) + 1;
-          this.renderScale = Math.max(minScale, Math.round((this.renderScale - 0.1) * 100) / 100);
-          this._applyRendererResolution();
-          if (onScaleChanged) onScaleChanged(this.renderScale);
-        }
+        // two steps with no real gain: the slowness is not the graphics card, so go back to the good picture and stay there
+        if (lvl >= 2 && this._fpsAvg < (this._fpsAtFull || 0) * 1.12) { this._resGaveUp = true; set(0); return; }
+        if (lvl === 0) this._fpsAtFull = this._fpsAvg;
+        set(lvl + 1);
       }
-    } else if (currentFps >= 57) {
-      this._highFpsTimer += dt;
-      this._lowFpsTimer = 0;
-      // after bouncing down a few times, stop trying to climb back (avoids resize ping-pong)
-      if ((this._downSteps || 0) < 3 && this._highFpsTimer >= 8.0) {
-        this._highFpsTimer = 0;
-        if (this.renderScale < this.targetRenderScale - 0.01) {
-          this.renderScale = Math.min(this.targetRenderScale, Math.round((this.renderScale + 0.1) * 100) / 100);
-          this._applyRendererResolution();
-          if (onScaleChanged) onScaleChanged(this.renderScale);
-        }
-      }
-    } else {
-      this._lowFpsTimer = Math.max(0, this._lowFpsTimer - dt * 0.5);
-      this._highFpsTimer = 0;
-    }
+    } else if (this._fpsAvg >= 56 && lvl > 0) {
+      this._highFpsTimer += dt; this._lowFpsTimer = 0;
+      if (this._highFpsTimer >= 12 && (this._climbs || 0) < 2) { this._highFpsTimer = 0; this._climbs = (this._climbs || 0) + 1; set(lvl - 1); }
+    } else { this._lowFpsTimer = Math.max(0, this._lowFpsTimer - dt * 0.5); this._highFpsTimer = 0; }
   }
 
   _syncShadows() {
@@ -427,11 +423,7 @@ export class GraphicsPipeline {
       const bh = Math.max(1, Math.floor(h * dpr * bloomScale));
       this.bloomPass.setSize(bw, bh);
     }
-    if (this.fxaaPass && this.fxaaPass.material && this.fxaaPass.material.uniforms.resolution) {
-      const effW = Math.max(1, Math.floor(w * dpr));
-      const effH = Math.max(1, Math.floor(h * dpr));
-      this.fxaaPass.material.uniforms.resolution.value.set(1 / effW, 1 / effH);
-    }
+    this.gradePass.uniforms.uPx.value.set(1 / Math.max(1, Math.floor(w * dpr)), 1 / Math.max(1, Math.floor(h * dpr)));
   }
 
   onResize() {
@@ -524,6 +516,11 @@ export class GraphicsPipeline {
       : preset.envIntensity * (0.012 + (0.688 + 0.34 * brightClearDay) * Math.pow(dayF, 0.85) * (1 - (onBridge ? 0.62 * brightClearDay : 0)));
     this.scene.environmentIntensity += (targetEnv - this.scene.environmentIntensity) * Math.min(1, dt * 4.0);
 
+    // r30: metal, enamel and glazed tiles get their own reflections, so they do not turn black when the general fill is low
+    const shine = isInside ? 0.015 + 0.42 * Math.max(lampLvl, 0.75 * brightInteriorDay, 0.35 * dayF) : preset.envIntensity * (0.02 + 0.85 * Math.pow(dayF, 0.85));
+    this._shine = (this._shine ?? shine) + (shine - (this._shine ?? shine)) * Math.min(1, dt * 4.0);
+    for (const r of this.reflective || []) r.mat.envMapIntensity = this._shine * r.base;
+
     // Exposure adaptation (bright sunlit Summer/Clear daytime; bright Clear/Summer cabin daylight; cozy cabin at night/other weathers)
     const baseOutExp = isBrightDaySnow ? 0.4 : 0.43;
     const clearDayExp = isSummer ? 0.78 : isClear ? 0.72 : isSunrise ? 0.70 : 0.66;
@@ -533,6 +530,13 @@ export class GraphicsPipeline {
       ? THREE.MathUtils.lerp(baseOutExp, clearDayExp * 0.72, brightClearDay)
       : THREE.MathUtils.lerp(baseOutExp, clearDayExp, brightClearDay);
     this.renderer.toneMappingExposure += (targetExp - this.renderer.toneMappingExposure) * Math.min(1, dt * 3.0);
+  }
+
+  /** Find the shiny materials once the boat is built. */
+  collectReflective(roots) {
+    const seen = new Map();
+    for (const root of roots) root.traverse((o) => { for (const m of [].concat(o.material || [])) if (m.isMeshStandardMaterial && !m.transparent && !seen.has(m) && (m.metalness >= 0.3 || m.roughness <= 0.25)) seen.set(m, { mat: m, base: m.metalness >= 0.3 ? 1 : 0.55 }); });
+    this.reflective = [...seen.values()]; for (const { mat } of this.reflective) { mat.envMap = this.envRT.texture; mat.needsUpdate = true; }
   }
 
   render() {

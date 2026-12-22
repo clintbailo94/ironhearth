@@ -3,8 +3,8 @@
 //  2. spray thrown up when a wave meets the bow or the side, which breaks on the cabin,
 //  3. a sheet of foamy water sliding down the glass on the side that was just hit.
 import * as THREE from 'three';
-import { CABIN, HULL, LOW, ROOF_Y, UPPER_FLOOR_Y } from './dims.js?v=20261222123119';
-import { SIDE_WINDOWS, FRONT_WINDOWS, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261222123119';
+import { CABIN, HULL, LOW, ROOF_Y, UPPER_FLOOR_Y } from './dims.js?v=20261222142838';
+import { SIDE_WINDOWS, FRONT_WINDOWS, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261222142838';
 
 const VERT = `varying vec2 vUv; varying vec3 vN; attribute vec4 aInfo; varying vec4 vInfo;
 #include <common>
@@ -12,7 +12,7 @@ const VERT = `varying vec2 vUv; varying vec3 vN; attribute vec4 aInfo; varying v
 void main(){ vUv=uv; vInfo=aInfo; vec4 mvPosition=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*mvPosition;
 #include <logdepthbuf_vertex>
 }`;
-// aInfo: x = width m, y = height m, z = side (0 port, 1 starboard, 2 bow), w = 0 glass / 1 wall
+// aInfo: x = width m, y = height m, z = side (0 port, 1 starboard, 2 bow), w = 0 glass / 1 wall / -1 round porthole glass
 const FRAG = `precision highp float; varying vec2 vUv; varying vec4 vInfo;
 uniform float uTime,uRain,uDay; uniform vec3 uHit,uAge;
 #include <common>
@@ -21,7 +21,8 @@ float h1(float n){return fract(sin(n*127.1)*43758.5453);} float h2(vec2 p){retur
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y);}
 void main(){
 #include <logdepthbuf_fragment>
-  vec2 p=vUv*vInfo.xy; float seed=vInfo.x*7.3+vInfo.z*3.1; float glass=1.0-vInfo.w;
+  if(vInfo.w<-0.5&&length(vUv-0.5)>0.49) discard;
+  vec2 p=vUv*vInfo.xy; float seed=vInfo.x*7.3+vInfo.z*3.1; float glass=1.0-max(vInfo.w,0.0);
   float hit=vInfo.z<0.5?uHit.x:(vInfo.z<1.5?uHit.y:uHit.z); float age=vInfo.z<0.5?uAge.x:(vInfo.z<1.5?uAge.y:uAge.z);
   float wet=clamp(max(uRain,hit*1.2),0.0,1.0); float a=0.0; float hi=0.0;
   // beads that cling to the glass
@@ -65,7 +66,7 @@ export class SplashFX {
       const b = pos.length / 3;
       for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
         if (side === 2) pos.push(cx + (0.5 - u) * w, cy + (v - 0.5) * h, cz); else pos.push(cx, cy + (v - 0.5) * h, cz + (side ? 0.5 - u : u - 0.5) * w);
-        uv.push(u, v); info.push(w, h, side, isWall ? 1 : 0);
+        uv.push(u, v); info.push(w, h, side, isWall === 'round' ? -1 : isWall ? 1 : 0);
       }
       idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
     };
@@ -77,7 +78,7 @@ export class SplashFX {
       quad(sg * wx, (y0 + yb) / 2, (CABIN.z0 + CABIN.z1) / 2, L, yb - y0, s, true);
       quad(sg * wx, (yt + ROOF_Y - 0.2) / 2, (CABIN.z0 + CABIN.z1) / 2, L, ROOF_Y - 0.2 - yt, s, true);
       for (const [z, w] of SUITE_WINDOWS) quad(sg * (LOW.halfX + 0.07), 1.99, z, w - 0.05, 0.4, s, false);
-      for (const z of [...(s ? PORTHOLES.stbd : PORTHOLES.port), ...PORTHOLES.engine]) quad(sg * (LOW.halfX + 0.06), PORTHOLE_Y, z, 0.29, 0.29, s, false);
+      for (const z of [...(s ? PORTHOLES.stbd : PORTHOLES.port), ...PORTHOLES.engine]) quad(sg * (LOW.halfX + 0.06), PORTHOLE_Y, z, 0.41, 0.41, s, 'round');
     }
     for (const [x, w] of FRONT_WINDOWS) quad(x, WIN_Y, Z, w - 0.06, WIN_H - 0.06, 2, false);
     const g = new THREE.BufferGeometry();
@@ -103,7 +104,7 @@ export class SplashFX {
   /** Throw up spray. side: 0 port, 1 starboard, 2 bow; strength 0..1. */
   burst(side, strength, z = null) {
     this.bursts++;
-    const n = Math.round(60 + 200 * strength), wl = 1.6, sg = side ? 1 : -1, R = Math.random;
+    const n = Math.round(60 + 200 * strength), wl = 1.05, sg = side ? 1 : -1, R = Math.random;
     const cz = z ?? (-6 + R() * 9);
     for (let i = 0; i < n; i++) {
       const k = this.head; this.head = (this.head + 1) % DROPS; const j = k * 3, up = (3.6 + R() * 3.6) * (0.62 + strength * 0.72);

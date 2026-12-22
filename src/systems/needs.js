@@ -284,6 +284,20 @@ export class SurvivalSystem {
     return true;
   }
 
+  takeBath() {
+    if (this.state.inventory.water < 10) {
+      this.addLog('Need 10L of water to run a bath.', 'warn');
+      return false;
+    }
+    this.state.inventory.water -= 10;
+    this.state.needs.hygiene = 100;
+    this.state.needs.warmth = Math.min(100, this.state.needs.warmth + 35);
+    this.state.needs.morale = Math.min(100, this.state.needs.morale + 20);
+    this.state.needs.energy = Math.min(100, this.state.needs.energy + 6);
+    this.addLog('Ran a warm bubble bath (-10L Water, +Hygiene +Warmth +Morale).', 'info');
+    return true;
+  }
+
   sleep() {
     // Fast-forward 4 in-game hours
     this.state.dayFraction += 4 / 24;

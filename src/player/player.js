@@ -1,5 +1,6 @@
+import { buildAvatar, animateAvatar, PHASE_PER_METRE } from './avatar.js?v=20261222142838';
 import * as THREE from 'three';
-import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, ROOM_NAMES, boundsOverlap, deckHalfX, isIndoorSpot, roomAt } from '../tank/dims.js?v=20261222123119';
+import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, ROOM_NAMES, boundsOverlap, deckHalfX, isIndoorSpot, roomAt } from '../tank/dims.js?v=20261222142838';
 const floorY_ = (f) => (f === 2 ? ROOF_Y : f === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y);
 
 export const INSIDE_PLAYER_RADIUS = 0.22; // >= 2.75x camera.near (0.08) -> zero wall clipping on lower deck!
@@ -120,7 +121,7 @@ export class PlayerController {
     this.tank.group.add(this.rig);
 
     // r27d: Visible third-person survivor avatar + idle-wander AI when viewing boat from outside (chaseView)
-    this.avatar = this._buildAvatar();
+    this.avatar = buildAvatar();
     this.avatarGroup = this.avatar.group;
     this.avatarGroup.visible = false;
     this.tank.group.add(this.avatarGroup);
@@ -139,6 +140,7 @@ export class PlayerController {
     };
 
     this.stepAccum = 0;
+    this.velF = 0; this.velR = 0; this.gait = 0; this.leanR = 0; this._eyeH = 1.48; this._camY = null; this._blend = null;
     this.bobPhase = 0;
     this._stuckInColliderTimer = 0;
 
@@ -223,93 +225,6 @@ export class PlayerController {
     root.userData = { rightArm, pistol, mug, tool };
     root.visible = false;
     return root;
-  }
-
-  _buildAvatar() {
-    const group = new THREE.Group();
-    const jacketMat = new THREE.MeshStandardMaterial({ color: 0xd96b27, roughness: 0.72, metalness: 0.04 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.78 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x243447, roughness: 0.85 });
-    const bootMat = new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.75 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.65 });
-    const beanieMat = new THREE.MeshStandardMaterial({ color: 0x1d4e5e, roughness: 0.88 });
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111827 });
-
-    const bodyPivot = new THREE.Group();
-    group.add(bodyPivot);
-
-    // Legs (hip pivots at y = 0.78)
-    const makeLeg = (side) => {
-      const hip = new THREE.Group();
-      hip.position.set(side * 0.105, 0.78, 0);
-      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.28, 6, 10), pantsMat);
-      thigh.position.y = -0.18;
-      thigh.castShadow = true;
-      hip.add(thigh);
-      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.26, 6, 10), pantsMat);
-      shin.position.y = -0.49;
-      shin.castShadow = true;
-      hip.add(shin);
-      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.10, 0.20), bootMat);
-      boot.position.set(0, -0.71, -0.03);
-      boot.castShadow = true;
-      hip.add(boot);
-      bodyPivot.add(hip);
-      return hip;
-    };
-    const hipL = makeLeg(-1);
-    const hipR = makeLeg(1);
-
-    // Torso (warm coastal mariner jacket)
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.34, 8, 12), jacketMat);
-    torso.scale.set(1.05, 1.0, 0.76);
-    torso.position.set(0, 1.04, 0);
-    torso.castShadow = true;
-    bodyPivot.add(torso);
-
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.135, 0.08, 12), trimMat);
-    collar.position.set(0, 1.30, 0);
-    bodyPivot.add(collar);
-
-    // Arms (shoulder pivots at y = 1.24)
-    const makeArm = (side) => {
-      const sh = new THREE.Group();
-      sh.position.set(side * 0.23, 1.24, 0);
-      const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.38, 6, 10), jacketMat);
-      sleeve.position.y = -0.22;
-      sleeve.castShadow = true;
-      sh.add(sleeve);
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), skinMat);
-      hand.position.y = -0.46;
-      sh.add(hand);
-      bodyPivot.add(sh);
-      return sh;
-    };
-    const armL = makeArm(-1);
-    const armR = makeArm(1);
-
-    // Head + knit beanie + face facing -Z
-    const headGroup = new THREE.Group();
-    headGroup.position.set(0, 1.44, 0);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.125, 12, 10), skinMat);
-    head.scale.set(0.95, 1.04, 0.98);
-    head.castShadow = true;
-    headGroup.add(head);
-    const beanie = new THREE.Mesh(new THREE.SphereGeometry(0.132, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), beanieMat);
-    beanie.position.y = 0.02;
-    headGroup.add(beanie);
-    const beanieCuff = new THREE.Mesh(new THREE.TorusGeometry(0.122, 0.022, 6, 14), beanieMat);
-    beanieCuff.rotation.x = Math.PI / 2;
-    beanieCuff.position.y = 0.03;
-    headGroup.add(beanieCuff);
-    for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.015, 6, 6), eyeMat);
-      eye.position.set(side * 0.044, 0.01, -0.112);
-      headGroup.add(eye);
-    }
-    bodyPivot.add(headGroup);
-
-    return { group, bodyPivot, hipL, hipR, armL, armR, headGroup };
   }
 
   triggerInteractHand(itemType = 'tool') {
@@ -583,6 +498,8 @@ export class PlayerController {
     return target;
   }
 
+  getRoomId() { return this.mode === 'inside' ? roomAt(this.localPos.x, this.localPos.z, this.floorLevel) : null; }
+
   getRoomName() {
     if (this.mode === 'swimming') return 'Swimming (Open Sea)';
     const id = roomAt(this.localPos.x, this.localPos.z, this.floorLevel);
@@ -720,11 +637,18 @@ export class PlayerController {
 
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
-    const dx = (-sinY * moveForward + cosY * moveRight) * speed * dt;
-    const dz = (-cosY * moveForward - sinY * moveRight) * speed * dt;
+    // r30: ease in and out of a walk instead of starting and stopping dead
+    const ease = 1 - Math.exp(-dt * (movingNow ? 11 : 14));
+    this.velF += (moveForward * speed - this.velF) * ease;
+    this.velR += (moveRight * speed - this.velR) * ease;
+    if (!movingNow && Math.hypot(this.velF, this.velR) < 0.03) this.velF = this.velR = 0;
+    const dx = (-sinY * this.velF + cosY * this.velR) * dt;
+    const dz = (-cosY * this.velF - sinY * this.velR) * dt;
+    this.gait += (Math.min(1.5, Math.hypot(this.velF, this.velR) / baseSpeed) - this.gait) * Math.min(1, dt * 10);
+    this.bobPhase += Math.hypot(this.velF, this.velR) * dt * (this.mode === 'outside' ? 2.4 : 2.95);
+    this.leanR += (this.velR / baseSpeed - this.leanR) * Math.min(1, dt * 8);
 
     if (movingNow) {
-      this.bobPhase += dt * (sprinting ? 11.5 : 7.8);
       this.stepAccum += dt * (sprinting ? 2.4 : 1.7);
       if (this.stepAccum >= 1) {
         this.stepAccum = 0;
@@ -732,7 +656,8 @@ export class PlayerController {
       }
     }
 
-    const eyeHeight = this.crouching ? 1.02 : 1.48;
+    this._eyeH += ((this.crouching ? 1.02 : 1.48) - this._eyeH) * Math.min(1, dt * 11);
+    const eyeHeight = this._eyeH;
     const prevGround = this.onGround;
 
     // Resting (sitting on the driver's sofa, or sitting / lying in bed): stay put, free mouse-look, any move key stands up
@@ -755,6 +680,7 @@ export class PlayerController {
         this.rig.rotation.set(this.pitch, this.yaw, 0);
         this.camera.position.set(0, 0, 0);
         this.camera.rotation.set(0, 0, 0);
+        this._applyCamBlend(dt);
         return;
       }
     }
@@ -818,18 +744,21 @@ export class PlayerController {
       const tankSpeedFrac = this.tank.speed / 4.4704;
       const t = performance.now() * 0.001;
       const bobAmp = sprinting ? 0.044 : 0.028;
-      const vibX = Math.sin(t * 21) * tankSpeedFrac * 0.0055 * vibScale + (movingNow ? Math.cos(this.bobPhase * 0.5) * 0.016 : 0);
+      const vibX = Math.sin(t * 21) * tankSpeedFrac * 0.0055 * vibScale + Math.cos(this.bobPhase) * 0.013 * Math.min(1, this.gait);
       const vibY =
         Math.cos(t * 17) * tankSpeedFrac * 0.005 * vibScale +
-        (movingNow ? Math.sin(this.bobPhase) * bobAmp : 0) -
+        Math.sin(this.bobPhase * 2) * bobAmp * 0.8 * Math.min(1, this.gait) -
         this.landDip;
-      const swayRoll = -moveRight * 0.012 + this.lookSwayX * 0.25 + Math.sin(t * 6.5) * tankSpeedFrac * 0.003 * vibScale;
+      const swayRoll = -this.leanR * 0.012 + Math.cos(this.bobPhase) * 0.0022 * this.gait + this.lookSwayX * 0.25 + Math.sin(t * 6.5) * tankSpeedFrac * 0.003 * vibScale;
 
       const effShake = this.cameraShake * shakeScale;
       const shakeX = effShake > 0.002 ? (Math.random() - 0.5) * effShake : 0;
       const shakeY = effShake > 0.002 ? (Math.random() - 0.5) * effShake : 0;
       const shakeRoll = effShake > 0.002 ? (Math.random() - 0.5) * effShake * 0.45 : 0;
-      const eyeYClamped = Math.min(this.localPos.y + deckEye + vibY + shakeY, maxHeadY);
+      // Height follows the feet softly, so stairs, steps and landings do not jolt the view
+      const wantY = this.localPos.y + deckEye;
+      if (this._camY == null || Math.abs(wantY - this._camY) > 0.6) this._camY = wantY; else this._camY += (wantY - this._camY) * (1 - Math.exp(-dt * 16));
+      const eyeYClamped = Math.min(this._camY + vibY + shakeY, maxHeadY);
       // r27 (owner #5): Clamp camera X/Z strictly inside hull walls (>= 0.18m clearance) so camera NEVER clips through walls!
       const fl = this.floorLevel, hxCam = (fl === 0 ? LOW.halfX : fl === 1 ? deckHalfX(this.localPos.z) : FLY.halfX) - 0.18;
       const camX = THREE.MathUtils.clamp(this.localPos.x + vibX + shakeX, -hxCam, hxCam);
@@ -839,6 +768,7 @@ export class PlayerController {
       this.rig.rotation.set(this.pitch - this.landDip * 0.25, this.yaw, swayRoll + shakeRoll);
       this.camera.position.set(0, 0, 0);
       this.camera.rotation.set(0, 0, 0);
+      this._applyCamBlend(dt);
     } else if (this.mode === 'swimming') {
       // r27 (owner #12): Swimming in the ocean around the stopped boat!
       const swimSpd = (sprinting ? 3.4 : 2.15) * dt;
@@ -921,8 +851,8 @@ export class PlayerController {
       }
 
       const bobAmp = sprinting ? 0.062 : 0.042;
-      const bobY = (movingNow ? Math.sin(this.bobPhase) * bobAmp : 0) - this.landDip;
-      const swayRoll = -moveRight * 0.015 + this.lookSwayX * 0.28;
+      const bobY = Math.sin(this.bobPhase * 2) * bobAmp * Math.min(1, this.gait) - this.landDip;
+      const swayRoll = -this.leanR * 0.015 + this.lookSwayX * 0.28;
       const shakeX = this.cameraShake > 0.002 ? (Math.random() - 0.5) * this.cameraShake : 0;
       const shakeY = this.cameraShake > 0.002 ? (Math.random() - 0.5) * this.cameraShake : 0;
       this.rig.position.set(this.worldPos.x + shakeX, this.worldPos.y + eyeHeight + bobY + shakeY, this.worldPos.z);
@@ -936,8 +866,8 @@ export class PlayerController {
     if (this.handGroup.visible) {
       const arm = this.handGroup.userData.rightArm;
       const swingSin = Math.sin(this.interactSwing * Math.PI);
-      const bob = movingNow ? Math.sin(this.bobPhase) * 0.012 : 0;
-      const bobX = movingNow ? Math.cos(this.bobPhase * 0.5) * 0.010 : 0;
+      const bob = Math.sin(this.bobPhase * 2) * 0.012 * this.gait;
+      const bobX = Math.cos(this.bobPhase) * 0.010 * this.gait;
       arm.position.set(
         0.27 + this.lookSwayX * 0.45 + bobX,
         -0.27 + this.lookSwayY * 0.45 + bob + swingSin * 0.06,
@@ -1238,7 +1168,8 @@ export class PlayerController {
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
           this.yaw += diff * Math.min(1, dt * 7.5);
-          w.walkPhase += dt * 7.2;
+          w.walkPhase += moved * PHASE_PER_METRE;
+          w.climb = stair ? Math.sign(this.localPos.y - (w._lastY ?? this.localPos.y)) || w.climb || 0 : 0; w._lastY = this.localPos.y;
 
           // Anti-stuck recovery
           if (moved < 0.002 * Math.max(dt * 60, 1)) {
@@ -1266,35 +1197,34 @@ export class PlayerController {
     }
 
     // Sync avatar transform & pose
-    const av = this.avatar;
-    const t = performance.now() * 0.001;
     this.avatarGroup.position.set(this.localPos.x, this.localPos.y, this.localPos.z);
     this.avatarGroup.rotation.set(0, this.yaw, 0);
+    animateAvatar(this.avatar, dt, { pose: w.state === 'walk' ? 'walk' : w.state === 'sit' ? 'sit' : 'stand', phase: w.walkPhase, climb: w.state === 'walk' ? w.climb || 0 : 0 });
+  }
 
-    if (w.state === 'walk') {
-      const s = Math.sin(w.walkPhase);
-      av.bodyPivot.position.y = Math.abs(Math.cos(w.walkPhase)) * 0.032;
-      av.hipL.rotation.x = s * 0.52;
-      av.hipR.rotation.x = -s * 0.52;
-      av.armL.rotation.x = -s * 0.42;
-      av.armR.rotation.x = s * 0.42;
-      av.headGroup.rotation.y = Math.sin(w.walkPhase * 0.35) * 0.08;
-    } else if (w.state === 'sit') {
-      av.bodyPivot.position.y = -0.26;
-      av.hipL.rotation.x = -Math.PI * 0.44;
-      av.hipR.rotation.x = -Math.PI * 0.44;
-      av.armL.rotation.x = -0.35;
-      av.armR.rotation.x = -0.35;
-      av.headGroup.rotation.y = Math.sin(t * 0.9) * 0.25;
-    } else {
-      av.bodyPivot.position.y = Math.sin(t * 1.8) * 0.008;
-      av.hipL.rotation.x = 0;
-      av.hipR.rotation.x = 0;
-      av.armL.rotation.x = Math.sin(t * 1.4) * 0.04;
-      av.armR.rotation.x = -Math.sin(t * 1.4) * 0.04;
-      // Gently look left & right out of windows / across the deck
-      av.headGroup.rotation.y = Math.sin(t * 0.85) * 0.36;
+  /** Is this thing in the room you are standing in? Doors count from both sides. */
+  _sameRoom(item, floor) {
+    if (floor === 2 || item.type === 'door' || item.type === 'swim_gate') return true;
+    if (!item._rooms) {
+      item._rooms = new Set();
+      for (const ox of [-0.12, 0, 0.12]) for (const oz of [-0.12, 0, 0.12]) item._rooms.add(roomAt(item.pos.x + ox, item.pos.z + oz, floor));
+      item._roomKey = item.pos.clone();
     }
+    const here = roomAt(this.localPos.x, this.localPos.z, floor);
+    if (floor === 1) return item._rooms.has('saloon') === (here === 'saloon') || item._rooms.size > 1;
+    return item._rooms.has(here);
+  }
+
+  /** Show the survivor's body for a moment, so mirrors reflect it (true), then hide it again (false). */
+  showInMirror(on) {
+    if (this.chaseView || this.mode !== 'inside') return;
+    if (!on) { this.avatarGroup.visible = false; return; }
+    const r = this.rest, now = performance.now() * 0.001, dt = Math.min(0.1, now - (this._mirT || now)); this._mirT = now;
+    if (r && r.kind === 'bath') return;
+    this.avatarGroup.visible = true;
+    this.avatarGroup.position.set(this.localPos.x, this.localPos.y, this.localPos.z); this.avatarGroup.rotation.set(0, this.yaw, 0);
+    animateAvatar(this.avatar, dt, { pose: r ? 'sit' : this.gait > 0.05 ? 'walk' : 'stand', pace: Math.min(1, this.gait), phase: this.bobPhase, look: this.pitch * 0.7 });
+    this.avatarGroup.updateMatrixWorld(true);
   }
 
   ensureUnstuck() {
@@ -1359,6 +1289,20 @@ export class PlayerController {
   }
 
   // --- Rest poses across all 3 compact decks ---
+  /** Glide the view from where it was to where it should be (sitting down, getting up). */
+  _startCamBlend(time = 0.75) {
+    const r = this.rig.rotation; this._blend = { t: 0, time, x: this.rig.position.x, y: this.rig.position.y, z: this.rig.position.z, pitch: r.x, yaw: r.y };
+  }
+  _applyCamBlend(dt) {
+    const b = this._blend; if (!b) return;
+    b.t += dt / b.time; if (b.t >= 1) { this._blend = null; return; }
+    const k = b.t * b.t * b.t * (b.t * (b.t * 6 - 15) + 10), p = this.rig.position, r = this.rig.rotation;
+    if (Math.hypot(p.x - b.x, p.z - b.z) > 3) { this._blend = null; return; } // moved somewhere else meanwhile
+    let dy = r.y - b.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    p.set(b.x + (p.x - b.x) * k, b.y + (p.y - b.y) * k, b.z + (p.z - b.z) * k);
+    r.set(b.pitch + (r.x - b.pitch) * k, r.y - dy * (1 - k), r.z * k);
+  }
+
   startRest(kind) {
     if (this.mode !== 'inside') return false;
     const Y0 = LOWER_FLOOR_Y, Y1 = UPPER_FLOOR_Y, Y2 = ROOF_Y;
@@ -1387,12 +1331,14 @@ export class PlayerController {
       bedLie:       P(-3.86, -2.12, Y0 + 0.88, PI, -0.06, -3.03, -0.7, 0),
       bedSit2:      P(1.75, -6.3, Y0 + 1.22, PI, -0.16, 0.5, -5.2, 0),
       bedLie2:      P(1.75, -6.42, Y0 + 0.94, PI, -0.05, 0.5, -5.2, 0),
+      bath:         P(-4.0, 1.24, Y0 + 0.93, PI, -0.2, -3.25, 1.95, 0),
       suiteSofa:    P(-3.9, -4.85, Y0 + 1.10, -PI / 2, -0.03, -2.9, -4.4, 0),
       cinemaSofa:   P(2.83, 0.05, Y0 + 1.10, 0, 0.0, 2.8, -0.95, 0),
       nookBench:    P(-3.55, 3.95, Y0 + 1.10, -PI / 2, -0.04, -2.5, 3.6, 0),
     };
     const p = poses[kind];
     if (!p) return false;
+    this._startCamBlend(0.9);
     this.rest = { kind, ...p };
     this.yaw = p.yaw;
     this.pitch = p.pitch;
@@ -1407,6 +1353,7 @@ export class PlayerController {
   standUp() {
     if (!this.rest) return;
     const r = this.rest;
+    this._startCamBlend(0.6); this._camY = null; this.velF = this.velR = 0;
     this.rest = null;
     this.floorLevel = r.floor || 0;
     this.localPos.set(r.standX, floorY_(r.floor || 0), r.standZ);
@@ -1485,6 +1432,7 @@ export class PlayerController {
         bridgeSofa: 'Relaxing on the bridge sofa  |  E or W A S D: Stand up',
         roofLounger2: 'Relaxing on the flybridge sun lounger  |  E or W A S D: Stand up',
         hotTub: 'Soaking in the hot tub  |  E or W A S D: Get out',
+        bath: 'Soaking in a warm bath  |  E or W A S D: Get out',
         dinette: 'Sitting at the dinette by the window  |  E or W A S D: Stand up',
         helmSeat: 'At the indoor helm, out of the weather  |  Look at the throttle + E: Start / Stop  |  W A S D: Stand up',
         patioLounge: 'Relaxing in the aft deck lounge  |  E or W A S D: Stand up',
@@ -1515,6 +1463,7 @@ export class PlayerController {
 
       const dist = eyeLocal.distanceTo(item.pos);
       if (dist > item.radius) continue;
+      if (!this._sameRoom(item, itemFloor)) continue; // never reach through a wall
 
       const label = item.labelFn(state);
       if (!label) continue;
@@ -1522,6 +1471,7 @@ export class PlayerController {
       toItem.subVectors(item.pos, eyeLocal).normalize();
       const dot = lookLocal.dot(toItem);
       if (dot < 0.25 && dist > 1.15) continue;
+      if (dot < -0.35) continue; // it is behind you
 
       const score = dist - dot * 0.9;
       if (score < bestScore) {

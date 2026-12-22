@@ -46,7 +46,7 @@ function toTexture(canvas, repeatX = 1, repeatY = 1, srgb = true) {
 /**
  * Generates a tangent-space Normal Map from a grayscale height canvas using a 3x3 Sobel filter.
  */
-function heightCanvasToNormal(heightCanvas, strength = 2.2, repeatX = 1, repeatY = 1) {
+export function heightCanvasToNormal(heightCanvas, strength = 2.2, repeatX = 1, repeatY = 1) {
   const w = heightCanvas.width;
   const h = heightCanvas.height;
   const hCtx = heightCanvas.getContext('2d', { willReadFrequently: true });

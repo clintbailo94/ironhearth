@@ -1,8 +1,13 @@
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, roomAt, isIndoorSpot } from './dims.js?v=20261222123119';
+import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, roomAt, isIndoorSpot } from './dims.js?v=20261222142838';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261222123119';
-import { makePuffSprite } from './tank.js?v=20261222123119';
-import { buildLayout } from './interior-layout.js?v=20261222123119';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261222142838';
+import { separateCoplanar } from '../graphics/separate.js?v=20261222142838';
+import { makePuffSprite } from './tank.js?v=20261222142838';
+import { buildLayout } from './interior-layout.js?v=20261222142838';
+import { makeVeneer, makeCeilingBoards, finishParts } from '../graphics/surfaces.js?v=20261222142838';
+import { Mirrors } from '../graphics/mirrors.js?v=20261222142838';
+import { makeFire } from './effects.js?v=20261222142838';
+import { BATH } from './wetroom.js?v=20261222142838';
 
 // Which rooms are joined, and by which door (no door = always open)
 const ROOM_LINKS = [
@@ -127,7 +132,7 @@ export class TankInterior {
     this.lowerDeckGroup.userData.noMerge = true;
     this.group.add(this.lowerDeckGroup);
     this.shellGroup = new THREE.Group();
-    tankGroup.add(this.shellGroup);
+    tankGroup.add(this.shellGroup); this.tankGroup = tankGroup;
     this.textures = textures;
 
     this.colliders = [];
@@ -187,6 +192,9 @@ export class TankInterior {
     const sageQuiltTex = makeQuiltTex('#678c75', '#537560');
     const cushionPatternTex = makeQuiltTex('#c96b4b', '#e2987d');
 
+    const ceilingBoards = makeCeilingBoards();
+    this.veneer = makeVeneer();
+    this.mirrors = new Mirrors();
     this._mats = {
       // Patterned warm carpet for all indoor & downstairs living spaces!
       indoorCarpet: new THREE.MeshStandardMaterial({
@@ -203,27 +211,28 @@ export class TankInterior {
         roughness: 0.95,
       }),
       teakFloor: new THREE.MeshStandardMaterial({
-        map: this.textures.wood,
-        normalMap: this.textures.woodNormal,
-        normalScale: new THREE.Vector2(0.75, 0.75),
-        color: 0xd4a977,
+        map: this.veneer.map,
+        normalMap: this.veneer.normal,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+        color: 0xd6a56c,
         roughness: 0.64,
         metalness: 0.04,
       }),
       darkTeak: new THREE.MeshStandardMaterial({
-        map: this.textures.wood,
-        normalMap: this.textures.woodNormal,
-        normalScale: new THREE.Vector2(0.7, 0.7),
-        color: 0x8a5d36,
+        map: this.veneer.map,
+        normalMap: this.veneer.normal,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+        color: 0xa87650,
         roughness: 0.58,
         metalness: 0.05,
       }),
+      doorPanel: new THREE.MeshStandardMaterial({ color: 0xf0e8da, roughness: 0.55 }),
       creamWall: new THREE.MeshStandardMaterial({
         map: stripedWallTex,
         roughness: 0.86,
         metalness: 0.02,
       }),
-      warmCeiling: new THREE.MeshStandardMaterial({ color: 0xe6dfd3, roughness: 0.94, metalness: 0.0 }),
+      warmCeiling: new THREE.MeshStandardMaterial({ map: ceilingBoards.map, normalMap: ceilingBoards.normal, normalScale: new THREE.Vector2(0.45, 0.45), color: 0xe9e2d6, roughness: 0.82, metalness: 0.0 }),
       tile: overlayMat({
         map: this.textures.tile,
         normalMap: this.textures.tileNormal,
@@ -425,19 +434,21 @@ export class TankInterior {
     pivot.rotation.y = rotYClosed;
     pivot.userData.noMerge = true;
 
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.055), this._mats.darkTeak);
-    leaf.position.set(width * 0.5, height * 0.5, 0);
-    pivot.add(leaf);
-    // Decorative recessed panel & brass handle
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(width * 0.72, height * 0.74, 0.068), this._mats.creamWall);
-    panel.position.set(width * 0.5, height * 0.52, 0);
-    pivot.add(panel);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), this._mats.brass);
-    knob.position.set(width * 0.85, height * 0.48, 0.045);
-    pivot.add(knob);
-    const knob2 = knob.clone();
-    knob2.position.z = -0.045;
-    pivot.add(knob2);
+    // r30: a proper joinery door: frame, two sunk panels with a bead round them, hinges and lever handles on both sides
+    const wood = this._mats.darkTeak, pale = this._mats.doorPanel, part = (w, h, d, m, x, y, z = 0) => { const q = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); q.position.set(x, y, z); q.receiveShadow = true; pivot.add(q); return q; };
+    const st = 0.1, rails = [[0.11, 0.2], [height * 0.44, 0.13], [height - 0.065, 0.13]], iw = width - st * 2;
+    for (const x of [st / 2, width - st / 2]) part(st, height, 0.046, wood, x, height / 2);
+    for (const [y, h] of rails) part(iw + 0.004, h, 0.044, wood, width / 2, y);
+    for (let i = 0; i < 2; i++) {
+      const y0 = rails[i][0] + rails[i][1] / 2, y1 = rails[i + 1][0] - rails[i + 1][1] / 2, h = y1 - y0, y = (y0 + y1) / 2;
+      part(iw, h, 0.014, pale, width / 2, y); part(iw - 0.11, h - 0.11, 0.026, pale, width / 2, y);
+      for (const s of [-1, 1]) { part(0.012, h, 0.032, this._mats.brass, st + 0.005 + (s > 0 ? iw - 0.01 : 0), y); part(iw, 0.012, 0.032, this._mats.brass, width / 2, y + s * (h / 2 - 0.006)); }
+    }
+    for (const y of [0.24, height / 2, height - 0.24]) { const h = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.09, 12), this._mats.brass); h.position.set(-0.0035, y, 0.021); pivot.add(h); }
+    for (const s of [-1, 1]) {
+      const hy = height * 0.485, hx = width - 0.055, cy = (r, l, rx, rz, x, y, z) => { const q = new THREE.Mesh(new THREE.CylinderGeometry(r, r, l, 12), this._mats.brass); q.rotation.set(rx, 0, rz); q.position.set(x, y, z); pivot.add(q); return q; };
+      part(0.04, 0.17, 0.006, this._mats.brass, hx, hy - 0.02, s * 0.025); cy(0.009, 0.045, Math.PI / 2, 0, hx, hy, s * 0.045); cy(0.0085, 0.12, 0, Math.PI / 2, hx - 0.05, hy, s * 0.066); cy(0.006, 0.008, Math.PI / 2, 0, hx, hy - 0.07, s * 0.029);
+    }
     this.group.add(pivot);
 
     // Collider when door is closed
@@ -964,24 +975,44 @@ export class TankInterior {
     const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.02, 12), this._mats.brass);
     canopy.position.y = -0.01;
     grp.add(canopy);
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.13, 6), this._mats.darkMetal);
-    cord.position.y = -0.075;
-    grp.add(cord);
+    // Cord, shade and bulb hang from the canopy and swing when the boat rolls
+    const hang = new THREE.Group();
+    hang.position.y = -0.015;
+    hang.userData.noMerge = true;
+    grp.add(hang);
     const shadeMat = new THREE.MeshStandardMaterial({ color: 0xb8863b, roughness: 0.34, metalness: 0.78, side: THREE.DoubleSide });
-    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.125, 0.095, 14, 1, true), shadeMat);
-    shade.position.y = -0.15;
-    grp.add(shade);
+    const pts = [[0.007, 0], [0.007, -0.075], [0.026, -0.08], [0.03, -0.098], [0.07, -0.112], [0.108, -0.142], [0.128, -0.182], [0.131, -0.186], [0.124, -0.182], [0.104, -0.146], [0.066, -0.118]];
+    const shade = new THREE.Mesh(new THREE.LatheGeometry(pts.map(([r, h]) => new THREE.Vector2(r, h)), 28), shadeMat);
+    hang.add(shade);
     const bulbMat = new THREE.MeshStandardMaterial({ color: 0xffd796, emissive: 0xffb347, emissiveIntensity: 0.65, roughness: 0.42 });
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), bulbMat);
-    bulb.position.y = -0.185;
-    bulb.userData.noMerge = true;
-    grp.add(bulb);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.038, 16, 12), bulbMat);
+    bulb.position.y = -0.165;
+    hang.add(bulb);
+    (this._swingLamps ||= []).push({ hang, x: 0, z: 0, vx: 0, vz: 0, w: 5.2 + (this._swingLamps?.length || 0) % 5 * 0.22 });
     this.group.add(grp);
 
     // Lowered below shade with decay=2.0 for natural warm cabin falloff & darker corners (no blown-out ceiling blob!)
     const light = this._fixture(x, y - 0.32, z, intensity, distance, color);
     this.practicalLights.push({ light, bulbMat, baseIntensity: light.intensity, on: true, roomId, label, pos: light.position.clone() });
     return light;
+  }
+
+  /** Hanging lamps stay upright while the boat leans: each is a small damped pendulum. */
+  _swayLamps(dt, tank) {
+    if (!tank?.group || !this._swingLamps) return;
+    // Which way is down, seen from inside the leaning boat
+    const down = (this._down ||= new THREE.Vector3()).set(0, -1, 0).applyQuaternion((this._downQ ||= new THREE.Quaternion()).copy(tank.group.quaternion).invert());
+    const h = Math.min(dt, 0.033);
+    const lim = THREE.MathUtils.clamp;
+    const tx = lim(-down.z * 1.5, -0.3, 0.3);
+    const tz = lim(down.x * 1.5, -0.3, 0.3);
+    for (const l of this._swingLamps) {
+      l.vx += ((tx - l.x) * l.w * l.w - l.vx * 1.1) * h;
+      l.vz += ((tz - l.z) * l.w * l.w - l.vz * 1.1) * h;
+      l.x = lim(l.x + l.vx * h, -0.42, 0.42);
+      l.z = lim(l.z + l.vz * h, -0.42, 0.42);
+      l.hang.rotation.set(l.x, 0, l.z);
+    }
   }
 
   _addWallSconce(x, y, z, intensity = 1.35, distance = 4.6, roomId = 'bedroom', label = 'Cabin') {
@@ -1061,15 +1092,8 @@ export class TankInterior {
     }
   }
 
-  _addFlames(x, y, z, width) {
-    const g = new THREE.Group(); g.position.set(x, y, z); g.userData.noMerge = true;
-    const n = Math.max(5, Math.round(width / 0.09));
-    for (let i = 0; i < n; i++) {
-      const geo = new THREE.ConeGeometry(0.045, 0.24, 7, 1, true); geo.translate(0, 0.12, 0);
-      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: i % 2 ? 0xff8a2a : 0xffc25a, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }));
-      m.position.set(-width / 2 + (width * (i + 0.5)) / n, 0, (i % 2) * 0.012);
-      g.add(m);
-    }
+  _addFlames(x, y, z, width, height = 0.34, round = false) {
+    const g = makeFire(width, height, { round }); g.position.set(x, y, z);
     this.group.add(g); this.flames.push(g);
   }
 
@@ -1179,98 +1203,6 @@ export class TankInterior {
     this._addBox(0.014, 1.26, 0.012, this._mats.darkMetal, wx, Y + 0.75, wz + 0.19, false);
     this._addMug(wx, Y + 1.50, wz + 0.02, 0x2c6373);
     this._addInteractable('suit_rack', 'suit_rack', 'E: Change Weather Gear / Marine Suit', -0.74, Y + 0.95, -1.10, 1.7);
-  }
-
-  _furnToilet() {
-    const Y = LOWER_FLOOR_Y;
-    // Detailed Sculpted Marine Toilet (X: -2.14..-1.66, Z: +0.76..+1.16)
-    const tx = -1.90, tz = 0.96;
-    this._registerFurniture('marine_toilet', -2.16, -1.64, Y, Y + 0.78, 0.76, 1.16);
-    const tBase = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.24, 14), this._mats.porcelain);
-    tBase.position.set(tx + 0.04, Y + 0.13, tz);
-    this.group.add(tBase);
-    const tBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.12, 0.18, 16), this._mats.porcelain);
-    tBowl.position.set(tx + 0.06, Y + 0.32, tz);
-    this.group.add(tBowl);
-    const tRim = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.026, 10, 20), this._mats.darkTeak);
-    tRim.rotation.x = Math.PI / 2;
-    tRim.position.set(tx + 0.06, Y + 0.42, tz);
-    this.group.add(tRim);
-    // Rear cistern with bevelled lid & chrome flush button
-    this._addBox(0.16, 0.38, 0.34, this._mats.porcelain, -2.09, Y + 0.56, tz, true);
-    this._addBox(0.18, 0.035, 0.36, this._mats.porcelain, -2.09, Y + 0.76, tz, false);
-    const flushBtn = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.018, 12), this._mats.chrome);
-    flushBtn.position.set(-2.09, Y + 0.785, tz);
-    this.group.add(flushBtn);
-    // Toilet roll holder on forward wall
-    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.10, 12), this._mats.creamFabric);
-    roll.rotation.z = Math.PI / 2;
-    roll.position.set(-1.72, Y + 0.56, 0.78);
-    this.group.add(roll);
-    this._addInteractable('marine_toilet', 'toilet', 'E: Use Marine Head (Toilet)', -1.56, Y + 0.58, 0.96, 1.7);
-  }
-
-  _furnShower() {
-    const Y = LOWER_FLOOR_Y;
-    // Detailed Rainfall Shower (X: -2.16..-1.56, Z: +1.22..+1.80)
-    this._addBox(0.60, 0.055, 0.58, this._mats.darkTeak, -1.86, Y + 0.048, 1.51, false);
-    const drain = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.01, 12), this._mats.chrome);
-    drain.position.set(-1.86, Y + 0.078, 1.51);
-    this.group.add(drain);
-    // Framed glass shower partition + chrome vertical bar + hinges
-    this._addBox(0.60, 1.52, 0.025, this._mats.glassPane, -1.86, Y + 0.84, 1.22, false);
-    this._addBox(0.62, 0.035, 0.04, this._mats.chrome, -1.86, Y + 1.60, 1.22, false);
-    this._addBox(0.035, 1.56, 0.04, this._mats.chrome, -1.56, Y + 0.84, 1.22, false);
-    this._registerFurniture('wetroom_shower_screen', -2.16, -1.54, Y, Y + 1.62, 1.20, 1.80);
-    // Brass riser rail, thermostatic mixer bar with dual knobs, rainfall head, corner soap caddy
-    const sPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1.48, 10), this._mats.brass);
-    sPipe.position.set(-2.12, Y + 0.86, 1.52);
-    this.group.add(sPipe);
-    const mixer = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.22, 10), this._mats.brass);
-    mixer.rotation.x = Math.PI / 2;
-    mixer.position.set(-2.10, Y + 0.92, 1.52);
-    this.group.add(mixer);
-    const sArm = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.24, 8), this._mats.brass);
-    sArm.rotation.z = Math.PI / 2;
-    sArm.position.set(-2.00, Y + 1.58, 1.52);
-    this.group.add(sArm);
-    const sHead = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.04, 0.04, 16), this._mats.brass);
-    sHead.position.set(-1.88, Y + 1.55, 1.52);
-    this.group.add(sHead);
-    // Soap shelf & bottles
-    this._addBox(0.12, 0.018, 0.24, this._mats.chrome, -2.09, Y + 1.08, 1.68, false);
-    const soap1 = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.11, 10), new THREE.MeshStandardMaterial({ color: 0x2c6373, roughness: 0.35 }));
-    soap1.position.set(-2.09, Y + 1.14, 1.64);
-    this.group.add(soap1);
-    this._addInteractable('marine_shower', 'shower', 'E: Take Warm Freshwater Shower', -1.42, Y + 0.95, 1.38, 1.7);
-    for (let i = 0; i < 8; i++) {
-      const sp = makePuffSprite(0xffffff, 0.44, 0);
-      sp.position.set(-1.86 + (Math.random() - 0.5) * 0.3, Y + 0.6 + Math.random() * 0.8, 1.51 + (Math.random() - 0.5) * 0.3);
-      sp.visible = false;
-      sp.userData.noMerge = true;
-      this.group.add(sp);
-      this.showerSteam.push(sp);
-    }
-  }
-
-  _furnVanity() {
-    const Y = LOWER_FLOOR_Y;
-    // Detailed Vanity Cabinet + Basin + Faucet + Framed Mirror (aft wall X: -1.46..-0.96, Z: +1.50..+1.80 — clear of open door!)
-    const vx = -1.21, vz = 1.65;
-    this._addBox(0.50, 0.68, 0.30, this._mats.darkTeak, vx, Y + 0.36, vz, true);
-    this._registerFurniture('wetroom_vanity', vx - 0.25, vx + 0.25, Y, Y + 0.85, vz - 0.15, vz + 0.15);
-    this._addBox(0.54, 0.04, 0.34, this._mats.counterStone, vx, Y + 0.72, vz, false);
-    const basin = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.11, 0.08, 16), this._mats.porcelain);
-    basin.position.set(vx, Y + 0.77, vz);
-    this.group.add(basin);
-    const vFaucet = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.009, 8, 14, Math.PI), this._mats.brass);
-    vFaucet.rotation.y = Math.PI / 2;
-    vFaucet.position.set(vx, Y + 0.84, vz + 0.10);
-    this.group.add(vFaucet);
-    // Framed mirror on aft wall (8mm offset from frame to avoid z-fighting)
-    this._addBox(0.46, 0.56, 0.028, this._mats.darkTeak, vx, Y + 1.24, 1.79, false);
-    this._addBox(0.40, 0.50, 0.014, this._mats.chrome, vx, Y + 1.24, 1.768, false);
-    this._addPottedPlant(vx + 0.18, Y + 0.74, vz, 0.55);
   }
 
   _furnShelving() {
@@ -1879,9 +1811,12 @@ export class TankInterior {
     const sgPivot = new THREE.Group();
     sgPivot.position.set(0.34, Y, 3.86);
     sgPivot.userData.noMerge = true;
-    const sgPanel = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.88, 0.055), this._mats.darkTeak);
-    sgPanel.position.set(0.40, 0.48, 0);
-    sgPivot.add(sgPanel);
+    { // r30: framed gate with slats instead of a plain dark board
+      const part = (w, h, d, m, x, y) => { const q = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); q.position.set(x, y, 0); q.castShadow = q.receiveShadow = true; sgPivot.add(q); };
+      for (const x of [0.03, 0.77]) part(0.06, 0.88, 0.05, this._mats.teakFloor, x, 0.48);
+      for (const y of [0.075, 0.885]) part(0.7, 0.07, 0.05, this._mats.teakFloor, 0.4, y);
+      for (let i = 0; i < 6; i++) part(0.69, 0.095, 0.024, this._mats.teakFloor, 0.4, 0.175 + i * 0.122);
+    }
     const sgRail = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.04, 0.075), this._mats.chrome);
     sgRail.position.set(0.40, 0.94, 0);
     sgPivot.add(sgRail);
@@ -2280,6 +2215,9 @@ export class TankInterior {
   }
 
   _mergeStaticInterior() {
+    try { this.separated = separateCoplanar(this.tankGroup, [this.group, this.lowerDeckGroup, this.shellGroup]); } catch (e) { console.warn('separate skipped', e); }
+    const wood = [this._mats.teakFloor, this._mats.darkTeak, ...(this._woods || [])];
+    try { this.finished = finishParts([this.group, this.lowerDeckGroup, this.shellGroup], new Map(wood.map((m) => [m, 1.4]))); } catch (e) { console.warn('finish skipped', e); }
     for (const g of [this.group, this.lowerDeckGroup, this.shellGroup]) {
       try { mergeStaticMeshes(g); } catch (e) { console.warn('merge skipped', e); }
     }
@@ -2289,8 +2227,8 @@ export class TankInterior {
     if (this.lowerDeckGroup) this.lowerDeckGroup.visible = !!visible;
   }
 
-  setInsideMode(inside) { this.isInside = !!inside; this.group.visible = this.isInside || this.quality !== 'low'; }
-  setQuality(q) { this.quality = q; this.group.visible = this.isInside || this.quality !== 'low'; }
+  setInsideMode(inside) { this.isInside = !!inside; this.group.visible = true; }
+  setQuality(q) { this.quality = q; this.group.visible = true; }
   setInteriorShadows() {}
   getLampLevel() {
     let on = 0;
@@ -2411,12 +2349,33 @@ export class TankInterior {
     };
   }
 
+  // Bath, shower and hot tub: water that fills, runs, ripples and steams
+  _updateWater(dt, t, player) {
+    if (this.tubWater && (!player || player.floorLevel === 2 || player.chaseView)) this.tubWater.userData.tick(t);
+    if (this.showerSpray) { this.showerSpray.visible = this.showerSteamTimer > 0.6; this.showerSpray.userData.tick(t); }
+    const b = this.bath; if (!b) return;
+    const inBath = !!(player && player.rest && player.rest.kind === 'bath');
+    b.fill = THREE.MathUtils.clamp(b.fill + dt * (inBath ? 1 / 7 : -1 / 9), 0, 1);
+    const wet = b.fill > 0.002, y = LOWER_FLOOR_Y + BATH.empty + (BATH.full - BATH.empty) * b.fill;
+    b.water.visible = wet; b.foam.visible = b.fill > 0.12;
+    if (wet) { b.water.position.y = y; const k = 0.8 + 0.2 * b.fill; b.water.scale.set(k, 1, 0.84 + 0.16 * b.fill); b.water.material.userData.tick(t); b.foam.position.y = y; b.foam.userData.tick(t, inBath ? b.fill : b.fill * 0.8); }
+    b.stream.visible = inBath && b.fill < 0.995;
+    if (b.stream.visible) { const top = b.tapY, len = Math.max(0.02, top - y); b.stream.scale.set(1 + Math.sin(t * 31) * 0.08, len, 1 + Math.cos(t * 27) * 0.08); b.stream.position.y = y + len / 2; }
+    b.steamK = THREE.MathUtils.clamp((b.steamK || 0) + dt * (inBath && b.fill > 0.3 ? 0.6 : -2.5), 0, 1);
+    b.steam.forEach((s, i) => {
+      s.visible = b.steamK > 0.01; if (!s.visible) return;
+      const p = (t * 0.11 + i / b.steam.length) % 1, a = i * 2.4 + t * 0.12;
+      s.position.set(BATH.x + Math.cos(a) * 0.2, y + 0.06 + p * 0.75, BATH.z + Math.sin(i * 1.9) * 0.5); s.scale.setScalar(0.3 + p * 0.5); s.material.opacity = Math.sin(p * Math.PI) * 0.06 * b.steamK;
+    });
+  }
+
   update(dt, tank, state, nextPOI, weather, tempC, dayFraction, player) {
     const t = performance.now() * 0.001;
     for (const lv of this.levers) lv.rotation.x += ((tank.targetMoving ? -0.45 : 0.45) - lv.rotation.x) * Math.min(1, dt * 8);
     for (const m of [this.leverKnobMat, this.leverKnobMat2]) if (m) m.color.setHex(tank.targetMoving ? 0x22c55e : 0xef4444);
     if (tank.speed > 0.1) for (const w of this.wheels) w.rotation.z = Math.sin(t * 0.7) * 0.14;
-    for (const f of this.flames) f.children.forEach((c, i) => c.scale.set(1, 0.75 + 0.35 * Math.sin(t * 9 + i * 2.1) * Math.sin(t * 5.3 + i), 1));
+    for (const f of this.flames) f.userData.tick(t);
+    this._updateWater(dt, t, player);
     if (this.engineSpin && player && player.floorLevel === 0) for (const e of this.engineSpin) e.rotation.z -= dt * (tank.targetMoving ? 9 : 0);
     const acc = Math.min(1, this.getLampLevel() * 1.4);
     if (Math.abs(acc - this._accentLevel) > 0.004) {
@@ -2431,19 +2390,25 @@ export class TankInterior {
       sg.collider.active = true;
     }
 
+    this._swayLamps(dt, tank);
+
     // Animate hinged, sliding & bridge hatch doors
+    // A door starts gently, swings through and settles: k runs 0 (shut) to 1 (open)
+    const swing = (d, secs) => {
+      if (d.k === undefined) d.k = d.open ? 1 : 0;
+      const to = d.open ? 1 : 0;
+      d.k += THREE.MathUtils.clamp(to - d.k, -dt / secs, dt / secs);
+      return d.k * d.k * d.k * (d.k * (d.k * 6 - 15) + 10);
+    };
     for (const d of Object.values(this.doors)) {
       if (d.kind === 'hinged') {
-        const tgt = d.open ? d.rotOpen : d.rotClosed;
-        d.curRot += (tgt - d.curRot) * Math.min(1, dt * 7);
+        d.curRot = d.rotClosed + (d.rotOpen - d.rotClosed) * swing(d, 0.75);
         d.pivot.rotation.y = d.curRot;
       } else if (d.kind === 'hatch') {
-        const tgt = d.open ? d.rotOpen : d.rotClosed;
-        d.curRot += (tgt - d.curRot) * Math.min(1, dt * 7);
+        d.curRot = d.rotClosed + (d.rotOpen - d.rotClosed) * swing(d, 1.0);
         d.pivot.rotation.z = d.curRot;
       } else if (d.kind === 'slide') {
-        const tgt = d.open ? d.xOpen : d.xClosed;
-        d.curX += (tgt - d.curX) * Math.min(1, dt * 6);
+        d.curX = d.xClosed + (d.xOpen - d.xClosed) * swing(d, 0.85);
         d.mesh.position.x = d.curX;
       }
     }
