@@ -2,8 +2,8 @@
 // bedroom, wet room, reading nook, entertainment room, storage, engine room), main deck (galley, dinette, saloon, indoor
 // helm, side decks, foredeck lounge, big aft patio) and the open-air bridge. Pieces that existed before are placed with place().
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y as Y0, UPPER_FLOOR_Y as Y1, ROOF_Y as Y2, LOW, CABIN, DECK, FLY, STAIR1, STAIR2, deckHalfX } from './dims.js?v=20261222120933';
-import { makeHerringboneCarpetTex, makePaintingTex } from './interior.js?v=20261222120933';
+import { LOWER_FLOOR_Y as Y0, UPPER_FLOOR_Y as Y1, ROOF_Y as Y2, LOW, CABIN, DECK, FLY, STAIR1, STAIR2, deckHalfX } from './dims.js?v=20261222121435';
+import { makeHerringboneCarpetTex, makePaintingTex } from './interior.js?v=20261222121435';
 
 const CEIL0 = 2.43;          // underside of the ceiling below deck
 const CEIL1 = Y2 - 0.19;     // underside of the cabin ceiling
@@ -380,7 +380,7 @@ export function buildLayout(I) {
     for (let i = 0; i < 4; i++) { cushion(0.05, 1.0, 0.78, i % 2 ? X.velvet : X.navyFabric, cx0 + 0.03, Y0 + 1.2, -2.05 + i * 0.84); }
     box(0.02, 0.02, 3.4, X.glowViolet, cx0 + 0.02, Y0 + 1.86, -0.8); box(0.02, 0.02, 4.2, X.glowViolet, cx1 - 0.01, Y0 + 0.3, -0.3);
     // Two rows: deep cinema sofa and bar stools behind it
-    sofa(ccx, 0.05, Y0, 2.5, 0, X.velvet, { name: 'cinema_sofa', accent: X.navyFabric, depth: 0.98 });
+    sofa(3.12, 0.05, Y0, 2.05, 0, X.velvet, { name: 'cinema_sofa', accent: X.navyFabric, depth: 0.98 });
     I._addInteractable('cinema_sofa', 'lounge', 'E: Sink into the Cinema Sofa & Watch', ccx, Y0 + 0.6, -0.5, 1.9, { pose: 'cinemaSofa' });
     I._addInteractable('cinema_screen', 'saloon_tv', () => (I.tvOn ? 'E: Turn OFF the Big Screen' : 'E: Turn On the Big Screen (Music & Film)'), ccx, Y0 + 1.2, czF + 0.4, 2.1);
     roundTable(ccx - 0.1, -1.12, Y0, 0.3, 0.38, X.walnut, 'cinema_table');

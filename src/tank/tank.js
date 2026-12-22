@@ -1,11 +1,11 @@
-import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, ROOF_Y, UPPER_FLOOR_Y, STAIR1, STAIR2 } from './dims.js?v=20261222120933';
-import { SIDE_WINDOWS, FRONT_WINDOWS, FRONT_DOOR, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261222120933';
-import { makePlankTexture } from './interior-layout.js?v=20261222120933';
-import { SplashFX } from './splash.js?v=20261222120933';
+import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, ROOF_Y, UPPER_FLOOR_Y, STAIR1, STAIR2 } from './dims.js?v=20261222121435';
+import { SIDE_WINDOWS, FRONT_WINDOWS, FRONT_DOOR, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261222121435';
+import { makePlankTexture } from './interior-layout.js?v=20261222121435';
+import { SplashFX } from './splash.js?v=20261222121435';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261222120933';
-import { SEA_LEVEL } from '../world/ocean.js?v=20261222120933';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261222121435';
+import { SEA_LEVEL } from '../world/ocean.js?v=20261222121435';
 
 export const BOAT_TYPES = ['catamaran', 'trawler'];
 export const BOAT_LABELS = {

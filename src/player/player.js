@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, STAIR1, STAIR2, ROOM_NAMES, boundsOverlap, deckHalfX, isIndoorSpot, roomAt } from '../tank/dims.js?v=20261222120933';
+import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, STAIR1, STAIR2, ROOM_NAMES, boundsOverlap, deckHalfX, isIndoorSpot, roomAt } from '../tank/dims.js?v=20261222121435';
 const S1X = (STAIR1.x0 + STAIR1.x1) / 2, S2X = (STAIR2.x0 + STAIR2.x1) / 2;
 const floorY_ = (f) => (f === 2 ? ROOF_Y : f === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y);
 
@@ -28,7 +28,7 @@ const WANDER_SPOTS = [
   { id: 'side_deck_port',  floor: 1, x: -3.92, z: -0.60, lookYaw: PI / 2,   action: 'window' },
   { id: 'side_deck_stbd',  floor: 1, x:  3.92, z:  0.80, lookYaw: -PI / 2,  action: 'window' },
   { id: 'foredeck',        floor: 1, x:  0.00, z: -5.80, lookYaw: 0,        action: 'look' },
-  { id: 'bow_rail',        floor: 1, x:  0.00, z: -8.40, lookYaw: 0,        action: 'window' },
+  { id: 'bow_rail',        floor: 1, x: -1.65, z: -8.30, lookYaw: 0,        action: 'window' },
   // Bridge
   { id: 'helm',            floor: 2, x:  0.90, z: -1.60, lookYaw: 0,        action: 'look' },
   { id: 'flybridge_aft',   floor: 2, x:  1.40, z:  5.10, lookYaw: PI,       action: 'window' },
