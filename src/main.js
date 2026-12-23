@@ -1,30 +1,30 @@
 import * as THREE from 'three';
-import { createTextureLibrary } from './textures.js?v=20261222142838';
-import { GraphicsPipeline } from './graphics/pipeline.js?v=20261222142838';
-import { SoundEngine } from './audio/sound.js?v=20261222142838';
-import { MusicPlayer } from './audio/music.js?v=20261222142838';
-import { Route } from './world/route.js?v=20261222142838';
-import { WorldSystem } from './world/world.js?v=20261222142838';
-import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js?v=20261222142838';
-import { POIManager } from './world/poi.js?v=20261222142838';
-import { HouseTank } from './tank/tank.js?v=20261222142838';
-import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js?v=20261222142838';
-import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js?v=20261222142838';
-import { BODY_SCALE_X, LAYOUT_VERSION, CABIN, HULL, isIndoorSpot } from './tank/dims.js?v=20261222142838';
-import { isPleasantWeather } from './player/player.js?v=20261222142838';
-import { DogCompanion } from './dog/dog.js?v=20261222142838';
-import { createInitialGameState, SurvivalSystem } from './systems/needs.js?v=20261222142838';
-import { EventSystem } from './systems/events.js?v=20261222142838';
-import { ZombieSystem } from './zombies/zombies.js?v=20261222142838';
-import { GameHUD } from './ui/hud.js?v=20261222142838';
-import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js?v=20261222142838';
-import { CloudSave } from './save/cloud.js?v=20261222142838';
-import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js?v=20261222142838';
-import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js?v=20261222142838';
-import { Ocean, SEA_STATES } from './world/ocean.js?v=20261222142838';
-import { SeaLifeSystem } from './world/sealife.js?v=20261222142838';
-import { DistantIslands } from './world/islands.js?v=20261222142838';
-import { WorldPanel } from './ui/worldpanel.js?v=20261222142838';
+import { createTextureLibrary } from './textures.js?v=20261223204323';
+import { GraphicsPipeline } from './graphics/pipeline.js?v=20261223204323';
+import { SoundEngine } from './audio/sound.js?v=20261223204323';
+import { MusicPlayer } from './audio/music.js?v=20261223204323';
+import { Route } from './world/route.js?v=20261223204323';
+import { WorldSystem } from './world/world.js?v=20261223204323';
+import { WeatherSystem, pickDynamicWeatherForTerrain } from './world/weather.js?v=20261223204323';
+import { POIManager } from './world/poi.js?v=20261223204323';
+import { HouseTank } from './tank/tank.js?v=20261223204323';
+import { TankInterior, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y } from './tank/interior.js?v=20261223204323';
+import { PlayerController, DEFAULT_SPAWN_LOCAL } from './player/player.js?v=20261223204323';
+import { BODY_SCALE_X, CABIN, HULL, isIndoorSpot, isSloop, layoutTag, floorYAt, homeSpot } from './tank/dims.js?v=20261223204323';
+import { isPleasantWeather } from './player/player.js?v=20261223204323';
+import { DogCompanion } from './dog/dog.js?v=20261223204323';
+import { createInitialGameState, SurvivalSystem } from './systems/needs.js?v=20261223204323';
+import { EventSystem } from './systems/events.js?v=20261223204323';
+import { ZombieSystem } from './zombies/zombies.js?v=20261223204323';
+import { GameHUD } from './ui/hud.js?v=20261223204323';
+import { hasSavedGame, saveGame, loadSavedGame, getRawSave, setRawSave } from './save/save.js?v=20261223204323';
+import { CloudSave } from './save/cloud.js?v=20261223204323';
+import { EarthData, EarthJourney, GEAR_MPH, SEA_MPS } from './world/earth.js?v=20261223204323';
+import { EarthMapUI, fmtKm, fmtTime } from './ui/earthui.js?v=20261223204323';
+import { Ocean, SEA_STATES } from './world/ocean.js?v=20261223204323';
+import { SeaLifeSystem } from './world/sealife.js?v=20261223204323';
+import { DistantIslands } from './world/islands.js?v=20261223204323';
+import { WorldPanel } from './ui/worldpanel.js?v=20261223204323';
 
 const canvas = document.getElementById('game-canvas');
 // r30: phones draw straight to the screen, so they get the browser's own edge smoothing; computers do it in the pipeline
@@ -177,7 +177,8 @@ function updateOcean(dt, instant = false) {
     lampA: _ocLampA,
     lampB: _ocLampB,
     lamp: 0, // r13/r14 owner: no outside lights, so no lamp glints on the water
-    hullCut: !player.chaseView && player.mode === 'inside' ? 1 : 0, // r27c: cutout ONLY when camera is inside the boat (invisible from outside, still zero water inside in storms!)
+    hullCut: isSloop() || (!player.chaseView && player.mode === 'inside') ? 1 : 0, // r31: the sloop's cabin floor is under the sea, its cut-out is the exact hull shape so it can always stay on
+    // r27c: cutout ONLY when camera is inside the boat (invisible from outside, still zero water inside in storms!)
     invTankMat: _invTankMat,
   });
   // over open water the storm sky replaces the procedural sky's sun disc and cloud decks;
@@ -240,11 +241,32 @@ window.__islands = islands;
 
 // r28 (owner #7): 3D local positions of the audio media sources (attached to tank.group)
 const _mediaAt = (id, fallback) => { const it = interior.interactables.find((o) => o.id === id); return it ? it.pos.clone() : fallback; };
-const MEDIA_LOCAL_POS = {
+const MEDIA_LOCAL_POS = {};
+const _placeMedia = () => Object.assign(MEDIA_LOCAL_POS, {
   tv: _mediaAt('saloon_tv', new THREE.Vector3(2, UPPER_FLOOR_Y + 1.08, 2.9)),
   radio: _mediaAt('deck_radio', new THREE.Vector3(-2, UPPER_FLOOR_Y + 1.08, 4)),
   bridge: _mediaAt('cab_radio', new THREE.Vector3(0.88, ROOF_Y + 1.04, -2.3)),
-};
+});
+_placeMedia();
+
+/** r31: put the chosen boat in the water. The two big boats share one layout; the sloop has its own cabin, deck and sizes. */
+function applyBoat(type) {
+  const boat = type === 'trawler' || type === 'sloop' ? type : 'catamaran', was = isSloop();
+  tank.setBoatType(boat);
+  if (isSloop() !== was) {
+    player.rest = null;
+    interior.rebuild();
+    tank.splash.setBoat();
+    _placeMedia();
+    player.goHome();
+    dog.goHome();
+    player.chaseDist = isSloop() ? 27 : 23;
+    pipeline._reflectFor = null;
+    lastInsideFlag = null;
+    _autoLights = null;
+  }
+  return boat;
+}
 const _musicListenerPos = new THREE.Vector3();
 const _musicSourcePos = new THREE.Vector3();
 let mediaBarEl = null;
@@ -410,10 +432,8 @@ function applyNewConfig(cfg, savedPayload = null) {
   );
   weather.syncSnowForTheme(initTheme);
 
-  // Apply chosen boat type (Catamaran or Trawler only; legacy saves default to catamaran)
-  const validBoat = state.config.boatType === 'trawler' ? 'trawler' : 'catamaran';
-  state.config.boatType = validBoat;
-  tank.setBoatType(validBoat);
+  // Apply chosen boat type (legacy saves default to catamaran)
+  state.config.boatType = applyBoat(state.config.boatType);
   // Reset tank & entities
   // Earth journeys restart the 3D route at s = 0 each session (the journey keeps the real distance)
   tank.s = savedPayload && !worldMode ? savedPayload.tank.s : 0;
@@ -448,30 +468,27 @@ function applyNewConfig(cfg, savedPayload = null) {
   player.pistolMesh.visible = false;
   tank.group.add(player.rig);
   updateAutoLights(true);
-  if (savedPayload && savedPayload.player && savedPayload.layout === LAYOUT_VERSION) {
+  if (savedPayload && savedPayload.player && savedPayload.layout === layoutTag()) {
     player.floorLevel = savedPayload.player.floorLevel != null ? savedPayload.player.floorLevel : 1;
     player.localPos.fromArray(savedPayload.player.localPos || DEFAULT_SPAWN_LOCAL);
     player.yaw = savedPayload.player.yaw || 0;
     player.pitch = savedPayload.player.pitch || -0.04;
     player.ensureUnstuck();
   } else {
-    player.floorLevel = 1;
-    player.localPos.set(...DEFAULT_SPAWN_LOCAL);
-    player.yaw = 0;
-    player.pitch = -0.04;
+    player.goHome();
     player.ensureUnstuck();
   }
 
   dog.isOutside = false;
   tank.group.add(dog.group);
-  dog.localPos.set(-0.9, UPPER_FLOOR_Y, 1.9);
+  dog.goHome();
 
   if (!savedPayload) {
     if (worldMode) {
       const start = earth.cities[journey.startId];
-      addLog(`IRONHEARTH 65ft yacht setting sail from ${start.name}, ${start.country}. Press M for the ocean chart; 1 / 2 / 3 = throttle gears (4 / 10 / 18 mph).`, 'info');
+      addLog(`IRONHEARTH ${isSloop() ? '59ft sailing sloop' : '65ft yacht'} setting sail from ${start.name}, ${start.country}. Press M for the ocean chart; 1 / 2 / 3 = throttle gears (4 / 10 / 18 mph).`, 'info');
     } else {
-      addLog(`IRONHEARTH 65ft yacht underway across open seas.`, 'info');
+      addLog(`IRONHEARTH ${isSloop() ? '59ft sailing sloop' : '65ft yacht'} underway across open seas.`, 'info');
     }
     addLog(`${state.config.dogName} is curled up in the saloon. Power core ∞ nominal.`, 'info');
   } else {
@@ -709,7 +726,7 @@ function handleInteract() {
     if (inv.food < 32) {
       inv.food = Math.min(32, inv.food + 4);
       sound.playUI();
-      addLog(`Restocked +4 Food Tins from the chest freezer (${inv.food} tins).`, 'info');
+      addLog(`Restocked +4 Food Tins from the ${isSloop() ? 'stores' : 'chest freezer'} (${inv.food} tins).`, 'info');
     } else if (survival.eat()) {
       sound.playUI();
     }
@@ -924,7 +941,7 @@ function whenEarthReady(needed, fn) {
 
 const hud = new GameHUD({
   onStartNew: (cfg) => whenEarthReady(cfg.terrain === 'world', () => applyNewConfig(cfg, null)),
-  onBoatPreview: (boatType) => tank.setBoatType(boatType),
+  onBoatPreview: (boatType) => applyBoat(boatType),
   onContinue: () => {
     const saved = loadSavedGame();
     if (saved) whenEarthReady(saved.state.config.terrain === 'world', () => applyNewConfig(saved.state.config, saved));
@@ -1465,7 +1482,7 @@ function renderChaseView() {
   const cp = Math.cos(player.chasePitch);
   _chaseCamLocal.set(
     Math.sin(player.chaseYaw) * cp * player.chaseDist,
-    3.2 + Math.sin(player.chasePitch) * player.chaseDist,
+    (isSloop() ? 2.4 : 3.2) + Math.sin(player.chasePitch) * player.chaseDist,
     Math.cos(player.chaseYaw) * cp * player.chaseDist
   );
   tank.group.localToWorld(_chaseCamLocal);
@@ -1473,7 +1490,7 @@ function renderChaseView() {
   if (ocean.visible > 0.05) gy = Math.max(gy, ocean.sample(_chaseCamLocal.x, _chaseCamLocal.z).y + 1.2);
   if (_chaseCamLocal.y < gy + 0.8) _chaseCamLocal.y = gy + 0.8;
   camera.position.copy(_chaseCamLocal);
-  _chaseLook.set(0, 3.2, -0.4);
+  _chaseLook.set(0, isSloop() ? 1.6 + player.chaseDist * 0.2 : 3.2, -0.4); // the sloop's mast is 24 m tall, so look higher the further away you are
   tank.group.localToWorld(_chaseLook);
   camera.lookAt(_chaseLook);
   camera.fov = 60;
@@ -1488,7 +1505,7 @@ function renderChaseView() {
 }
 window.addEventListener('wheel', (e) => {
   if (!player.chaseView) return;
-  player.chaseDist = THREE.MathUtils.clamp(player.chaseDist + Math.sign(e.deltaY) * 1.8, 12, 52);
+  player.chaseDist = THREE.MathUtils.clamp(player.chaseDist + Math.sign(e.deltaY) * 1.8, isSloop() ? 7 : 12, 52);
 }, { passive: true });
 
 window.addEventListener('resize', () => {
@@ -1576,7 +1593,7 @@ window.__IRONHEARTH__ = {
     player.pistolMesh.visible = false;
     tank.group.add(player.rig);
     player.floorLevel = floorLevel;
-    player.localPos.set(x, y === null ? (floorLevel === 2 ? ROOF_Y : floorLevel === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y) : y, z);
+    player.localPos.set(x, y === null ? floorYAt(x, z, floorLevel) : y, z);
     player.yaw = yaw;
     player.pitch = pitch;
   },
@@ -1600,6 +1617,7 @@ window.__IRONHEARTH__ = {
       d.curX = d.open ? d.xOpen : d.xClosed;
       d.mesh.position.x = d.curX;
     }
+    else if (d.kind === 'companion') d.k = d.open ? 1 : 0;
     if (d.collider) d.collider.active = !d.open;
     if (d.stop) d.stop.active = !d.open;
     return true;
@@ -1825,12 +1843,12 @@ function animate(now) {
     weather.update(rawDt, tank.group.position, world.activeTheme);
     // Scenic external chase camera orbiting slowly around the compact boat
     const t = now * 0.00018;
-    _setupCamLocal.set(Math.sin(t) * 14 + 7, 7.4, -19);
+    if (isSloop()) _setupCamLocal.set(Math.sin(t) * 12 + 13, 5.2, -20); else _setupCamLocal.set(Math.sin(t) * 14 + 7, 7.4, -19);
     tank.group.localToWorld(_setupCamLocal);
     scene.add(player.rig);
     player.rig.position.copy(_setupCamLocal);
     _setupLookTarget.copy(tank.group.position);
-    _setupLookTarget.y += 2.8;
+    _setupLookTarget.y += isSloop() ? 6.5 : 2.8;
     player.rig.lookAt(_setupLookTarget);
     camera.position.set(0, 0, 0);
     camera.rotation.set(0, 0, 0);
@@ -1890,7 +1908,7 @@ function animate(now) {
     tank.group.updateMatrixWorld();
     updateAutoLights();
     updateSplash(simDt);
-    weather.setHull(tank.group.matrixWorld, CABIN.halfX + 0.05);
+    weather.setHull(tank.group.matrixWorld, CABIN.halfX + 0.05, isSloop());
     weather.update(rawDt, tank.group.position, world.activeTheme, {
       onLightning: (pos) => {
         sound.playThunder(pos);

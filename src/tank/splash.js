@@ -3,8 +3,8 @@
 //  2. spray thrown up when a wave meets the bow or the side, which breaks on the cabin,
 //  3. a sheet of foamy water sliding down the glass on the side that was just hit.
 import * as THREE from 'three';
-import { CABIN, HULL, LOW, ROOF_Y, UPPER_FLOOR_Y } from './dims.js?v=20261222142838';
-import { SIDE_WINDOWS, FRONT_WINDOWS, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261222142838';
+import { CABIN, HULL, LOW, ROOF_Y, SL, UPPER_FLOOR_Y, isSloop } from './dims.js?v=20261223204323';
+import { SIDE_WINDOWS, FRONT_WINDOWS, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261223204323';
 
 const VERT = `varying vec2 vUv; varying vec3 vN; attribute vec4 aInfo; varying vec4 vInfo;
 #include <common>
@@ -59,6 +59,12 @@ export class SplashFX {
     this._next = 2;
   }
 
+  /** r31: called when the boat changes between the big ones and the sloop. */
+  setBoat() {
+    this.group.remove(this.glass); this.glass.geometry.dispose(); this.glass.material.dispose(); this._buildGlass();
+    this.life.fill(0); for (let k = 0; k < DROPS; k++) this.p[k * 3 + 1] = -999; for (const s of this.mist) { s.userData.life = 0; s.visible = false; } this._pending = [];
+  }
+
   _buildGlass() {
     const pos = [], uv = [], info = [], idx = [];
     // side: 0 port, 1 starboard, 2 bow
@@ -70,6 +76,8 @@ export class SplashFX {
       }
       idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
     };
+    if (isSloop()) { for (const s of [0, 1]) for (const [z, hw] of SL.ports) quad((s ? 1 : -1) * (SL.roofHalf(z) + 0.018), SL.portY, z, hw * 2, 0.21, s, 'round'); }
+    else {
     const X = CABIN.halfX + 0.105, Z = CABIN.z0 - 0.105, wx = CABIN.halfX + 0.092;
     for (const s of [0, 1]) {
       const sg = s ? 1 : -1;
@@ -81,6 +89,7 @@ export class SplashFX {
       for (const z of [...(s ? PORTHOLES.stbd : PORTHOLES.port), ...PORTHOLES.engine]) quad(sg * (LOW.halfX + 0.06), PORTHOLE_Y, z, 0.41, 0.41, s, 'round');
     }
     for (const [x, w] of FRONT_WINDOWS) quad(x, WIN_Y, Z, w - 0.06, WIN_H - 0.06, 2, false);
+    }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aInfo', new THREE.Float32BufferAttribute(info, 4)); g.setIndex(idx);
     const m = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: this.uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide });
@@ -104,13 +113,13 @@ export class SplashFX {
   /** Throw up spray. side: 0 port, 1 starboard, 2 bow; strength 0..1. */
   burst(side, strength, z = null) {
     this.bursts++;
-    const n = Math.round(60 + 200 * strength), wl = 1.05, sg = side ? 1 : -1, R = Math.random;
+    const small = isSloop() ? 0.42 : 1, bowW = isSloop() ? 1.5 : 8.4, n = Math.round((60 + 200 * strength) * small), wl = 1.05, sg = side ? 1 : -1, R = Math.random;
     const cz = z ?? (-6 + R() * 9);
     for (let i = 0; i < n; i++) {
-      const k = this.head; this.head = (this.head + 1) % DROPS; const j = k * 3, up = (3.6 + R() * 3.6) * (0.62 + strength * 0.72);
+      const k = this.head; this.head = (this.head + 1) % DROPS; const j = k * 3, up = (3.6 + R() * 3.6) * (0.62 + strength * 0.72) * (small < 1 ? 0.72 : 1);
       if (side === 2) {
-        const x = (R() - 0.5) * 8.4; this.p[j] = x; this.p[j + 1] = wl + R() * 0.5; this.p[j + 2] = HULL.bowZ + 0.9 + Math.abs(x) * 0.55 - R() * 0.5;
-        this.v[j] = x * 0.18 + (R() - 0.5) * 1.6; this.v[j + 1] = up; this.v[j + 2] = 1.2 + R() * 4.6 * strength;
+        const x = (R() - 0.5) * bowW; this.p[j] = x; this.p[j + 1] = wl + R() * 0.5; this.p[j + 2] = HULL.bowZ + (small < 1 ? 3.2 : 0.9) + Math.abs(x) * (small < 1 ? 1.9 : 0.55) - R() * 0.5;
+        this.v[j] = x * (small < 1 ? 1.1 : 0.18) + (R() - 0.5) * 1.6; this.v[j + 1] = up; this.v[j + 2] = 1.2 + R() * 4.6 * strength;
       } else {
         this.p[j] = sg * (HULL.halfX + 0.12 + R() * 0.3); this.p[j + 1] = wl + R() * 0.4; this.p[j + 2] = cz + (R() - 0.5) * (2.5 + 3 * strength);
         this.v[j] = -sg * (R() * 1.9 - 0.75); this.v[j + 1] = up; this.v[j + 2] = (R() - 0.35) * 1.8;
@@ -120,8 +129,8 @@ export class SplashFX {
     let m = Math.round(4 + strength * 7);
     for (const s of this.mist) {
       if (m <= 0) break; if (s.userData.life > 0) continue; m--;
-      if (side === 2) s.position.set((R() - 0.5) * 7, 1.9 + R(), HULL.bowZ + 1.8 + R() * 1.6); else s.position.set(sg * (HULL.halfX + 0.4), 1.9 + R(), cz + (R() - 0.5) * 4);
-      s.userData.v.set(side === 2 ? (R() - 0.5) : sg * 0.3, 1.3 + R() * 1.7 * strength, 0.7 + R()); s.userData.life = s.userData.max = 1.0 + R() * 0.7; s.scale.setScalar(0.8 + R()); s.visible = true;
+      if (side === 2) s.position.set((R() - 0.5) * bowW * 0.85, (small < 1 ? 1.3 : 1.9) + R(), HULL.bowZ + (small < 1 ? 3 : 1.8) + R() * 1.6); else s.position.set(sg * (HULL.halfX + 0.4), 1.9 + R(), cz + (R() - 0.5) * 4);
+      s.userData.v.set(side === 2 ? (R() - 0.5) : sg * 0.3, 1.3 + R() * 1.7 * strength, 0.7 + R()); s.userData.life = s.userData.max = 1.0 + R() * 0.7; s.scale.setScalar((0.8 + R()) * (small < 1 ? 0.6 : 1)); s.visible = true;
     }
     // The spray reaches the glass a moment later
     this._pending = this._pending || []; this._pending.push({ t: 0.42, side, s: 0.35 + strength * 0.65 });
@@ -141,14 +150,14 @@ export class SplashFX {
     }
     if (this._pending) for (const q of this._pending) { q.t -= dt; if (q.t <= 0 && !q.done) { q.done = true; const k = ['x', 'y', 'z'][q.side]; U.uHit.value[k] = Math.min(1, Math.max(U.uHit.value[k], q.s)); U.uAge.value[k] = 0; if (q.side === 2) { U.uHit.value.x = Math.max(U.uHit.value.x, q.s * 0.4); U.uHit.value.y = Math.max(U.uHit.value.y, q.s * 0.4); } } }
     if (this._pending?.length && this._pending[0].done) this._pending.shift();
-    let alive = false;
+    let alive = false; const sl = isSloop();
     for (let k = 0; k < DROPS; k++) {
       if (this.life[k] <= 0) continue; alive = true; const j = k * 3;
       this.life[k] -= dt; this.v[j + 1] -= 9.2 * dt; this.p[j] += this.v[j] * dt; this.p[j + 1] += this.v[j + 1] * dt; this.p[j + 2] += this.v[j + 2] * dt;
       const x = this.p[j], y = this.p[j + 1], z = this.p[j + 2], ax = Math.abs(x);
       // Never let a drop inside: it breaks on the cabin, lands on the deck or falls back into the sea
-      const cab = ax < CABIN.halfX + 0.1 && z > CABIN.z0 - 0.1 && z < CABIN.z1 + 0.1 && y < ROOF_Y;
-      const deck = ax < HULL.halfX && z > -9 && z < 8.5 && y < UPPER_FLOOR_Y + 0.03;
+      const cab = ax < CABIN.halfX + 0.1 && z > CABIN.z0 - 0.1 && z < CABIN.z1 + 0.1 && y < (sl ? SL.roof.top : ROOF_Y);
+      const deck = sl ? z > SL.bow && z < SL.stern && y < SL.deckY(z) + 0.03 && ax < SL.beam(z) : ax < HULL.halfX && z > -9 && z < 8.5 && y < UPPER_FLOOR_Y + 0.03;
       if (this.life[k] <= 0 || cab || deck || y < 0.9) { this.life[k] = 0; this.p[j + 1] = -999; }
     }
     this.points.visible = alive; if (alive) this.points.geometry.attributes.position.needsUpdate = true;

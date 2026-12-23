@@ -1,17 +1,19 @@
-import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, ROOF_Y, UPPER_FLOOR_Y, STAIR1, STAIR2 } from './dims.js?v=20261222142838';
-import { SIDE_WINDOWS, FRONT_WINDOWS, FRONT_DOOR, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261222142838';
-import { makePlankTexture } from './interior-layout.js?v=20261222142838';
-import { SplashFX } from './splash.js?v=20261222142838';
+import { isSloop, setVessel, BODY_SCALE_X, HULL, CABIN, DECK, FLY, ROOF_Y, UPPER_FLOOR_Y, STAIR1, STAIR2 } from './dims.js?v=20261223204323';
+import { SIDE_WINDOWS, FRONT_WINDOWS, FRONT_DOOR, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261223204323';
+import { makePlankTexture } from './interior-layout.js?v=20261223204323';
+import { buildSloop, animateSloop, sloopMats } from './sloop.js?v=20261223204323';
+import { SplashFX } from './splash.js?v=20261223204323';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261222142838';
-import { separateCoplanar } from '../graphics/separate.js?v=20261222142838';
-import { SEA_LEVEL } from '../world/ocean.js?v=20261222142838';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261223204323';
+import { separateCoplanar } from '../graphics/separate.js?v=20261223204323';
+import { SEA_LEVEL } from '../world/ocean.js?v=20261223204323';
 
-export const BOAT_TYPES = ['catamaran', 'trawler'];
+export const BOAT_TYPES = ['catamaran', 'trawler', 'sloop'];
 export const BOAT_LABELS = {
   catamaran: '65ft Cruising Catamaran',
   trawler: '65ft Expedition Trawler Yacht',
+  sloop: '10-Metre Classic Sailing Sloop',
 };
 
 let _puffTex = null;
@@ -200,15 +202,20 @@ export class HouseTank {
 
   _rebuildVessel(type) {
     while (this.body.children.length > 0) {
+      this.body.children[0].traverse((o) => o.geometry?.dispose?.()); // r31: free the old boat's shapes when swapping
       this.body.remove(this.body.children[0]);
     }
     this.propellers = [];
+    setVessel(type); // r31: every size in dims.js now belongs to this boat
+    this.sloopRig = this.sloopFlag = this.sloopProp = null;
 
     const vesselRoot = new THREE.Group();
     this.body.add(vesselRoot);
     this.lowerHullGroup = new THREE.Group();
     this.lowerHullGroup.userData.noMerge = true;
     vesselRoot.add(this.lowerHullGroup);
+
+    if (type === 'sloop') { this._buildSloop(vesselRoot); return; }
 
     const palettes = {
       catamaran: { hull: 0xf2f5f8, stripe: 0x16324f, anti: 0x1a2634, cabin: 0xf4f6f9, trim: 0x1f2833, wood: 0xc99c6b, rail: 0xdbe3ec },
@@ -480,8 +487,24 @@ export class HouseTank {
     } catch (e) { console.warn('hull merge skipped', e); }
 
     // Twin brass propellers, turning under the hull just ahead of the rudders
-    for (const sd of [-1, 1]) {
-      const mount = new THREE.Group(); mount.position.set(sd * 2.2, PROP.y, PROP.z); mount.rotation.x = PROP.tilt;
+    for (const sd of [-1, 1]) this._addPropeller(vesselRoot, brass, sd, sd * 2.2, PROP.y, PROP.z, PROP.tilt);
+  }
+
+  /** r31: the sailing sloop has its own builder; none of the big-boat gear (solar wings, searchlight) is fitted. */
+  _buildSloop(root) {
+    this.solarWingL = this.solarWingR = this.beaconMesh = this.bridgedeckHoleCap = null;
+    this.searchlightSpot = this.searchlightBeam = this.searchlightLens = null; this.searchlightOn = false;
+    this.hullMat = buildSloop(this, root);
+    try {
+      separateCoplanar(root);
+      root.traverse((o) => { const m = o.material; if (m && !m.polygonOffset) { m.polygonOffset = true; m.polygonOffsetFactor = 0.6; m.polygonOffsetUnits = 8; } });
+      mergeStaticMeshes(root);
+    } catch (e) { console.warn('hull merge skipped', e); }
+    const p = this.sloopProp; this._addPropeller(root, sloopMats().bronze, 1, p.x, p.y, p.z, 0, p.r / 0.47);
+  }
+
+  _addPropeller(root, brass, sd, x, y, z, tilt, scale = 1) {
+      const mount = new THREE.Group(); mount.position.set(x, y, z); mount.rotation.x = tilt; mount.scale.setScalar(scale);
       const hub = new THREE.Group(); hub.userData.noMerge = true;
       const boss = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.2, 6, 14), brass); boss.rotation.x = Math.PI / 2; hub.add(boss);
       for (let k = 0; k < 4; k++) {
@@ -490,8 +513,7 @@ export class HouseTank {
         const q = g.attributes.position; for (let i = 0; i < q.count; i++) { const an = sd * (0.95 - (q.getY(i) + 0.215) * 1.1), x = q.getX(i), z = q.getZ(i); q.setXYZ(i, x * Math.cos(an) + z * Math.sin(an), q.getY(i) + 0.25, -x * Math.sin(an) + z * Math.cos(an)); }
         g.computeVertexNormals(); arm.add(new THREE.Mesh(g, brass)); hub.add(arm);
       }
-      mount.add(hub); vesselRoot.add(mount); this.propellers.push(hub);
-    }
+      mount.add(hub); root.add(mount); this.propellers.push(hub);
   }
 
   toggleDrive() { this.targetMoving = !this.targetMoving; if (!this.targetMoving) this.brakeImpulse = 1.0; }
@@ -510,6 +532,7 @@ export class HouseTank {
     if (this.smokeTimer > 0) return false;
     this.smokeTimer = 9.0;
     const base = new THREE.Vector3(0, 2.8, 8.2);
+    if (isSloop()) base.set(0, 2.2, 9.2);
     this.group.localToWorld(base);
     for (const sp of this.smokeClouds) {
       sp.position.copy(base).add(new THREE.Vector3((Math.random() - 0.5) * 3.0, Math.random() * 1.1, (Math.random() - 0.5) * 2.2));
@@ -528,7 +551,8 @@ export class HouseTank {
 
   update(dt, theme = 'ocean', weather = null) {
     const windMph = weather ? weather.windMph || 0 : 0;
-    const headwindFactor = windMph > 65 ? Math.max(0.55, 1 - (windMph - 65) * 0.004) : 1.0;
+    const sl = isSloop(); // r31: the sails are for show, so wind never changes the sloop's speed
+    const headwindFactor = windMph > 65 && !sl ? Math.max(0.55, 1 - (windMph - 65) * 0.004) : 1.0;
 
     const gearSpeed = GEAR_SPEEDS_MPS[this.gear] || CRUISE_SPEED_MPS;
     const targetSpeed = this.targetMoving ? Math.min(gearSpeed * headwindFactor, this.speedCap) : 0;
@@ -561,20 +585,21 @@ export class HouseTank {
     if (oc) {
       const S = this._oceanS || (this._oceanS = [{}, {}, {}, {}, {}]);
       const c0 = oc.sample(pos.x, pos.z, S[0]).y;
-      const pb = oc.sample(pos.x + forward.x * 7.4 - right.x * 3.3, pos.z + forward.z * 7.4 - right.z * 3.3, S[1]).y;
-      const sbw = oc.sample(pos.x + forward.x * 7.4 + right.x * 3.3, pos.z + forward.z * 7.4 + right.z * 3.3, S[2]).y;
-      const ps = oc.sample(pos.x - forward.x * 7.2 - right.x * 3.3, pos.z - forward.z * 7.2 - right.z * 3.3, S[3]).y;
-      const ss = oc.sample(pos.x - forward.x * 7.2 + right.x * 3.3, pos.z - forward.z * 7.2 + right.z * 3.3, S[4]).y;
+      const fo = sl ? 5.4 : 7.4, af = sl ? 5.4 : 7.2, si = sl ? 1.25 : 3.3; // where the hull feels the waves
+      const pb = oc.sample(pos.x + forward.x * fo - right.x * si, pos.z + forward.z * fo - right.z * si, S[1]).y;
+      const sbw = oc.sample(pos.x + forward.x * fo + right.x * si, pos.z + forward.z * fo + right.z * si, S[2]).y;
+      const ps = oc.sample(pos.x - forward.x * af - right.x * si, pos.z - forward.z * af - right.z * si, S[3]).y;
+      const ss = oc.sample(pos.x - forward.x * af + right.x * si, pos.z - forward.z * af + right.z * si, S[4]).y;
 
       const avgWaveY = (c0 * 2 + pb + sbw + ps + ss) / 6;
       const peakWaveY = Math.max(c0, pb, sbw, ps, ss);
       const surfY = avgWaveY - FLOAT_DRAFT;
-      const minCrestY = peakWaveY - (SALOON_WINDOW_BOTTOM_Y - 0.45);
+      const minCrestY = peakWaveY - (sl ? 1.5 : SALOON_WINDOW_BOTTOM_Y - 0.45);
       const targetSeaY = Math.max(surfY, minCrestY);
 
-      const rollMult = this.boatType === 'catamaran' ? 0.58 : 0.88;
-      const tgtPitch = THREE.MathUtils.clamp(Math.atan2((pb + sbw) * 0.5 - (ps + ss) * 0.5, 14.6), -0.34, 0.34);
-      const tgtRoll = THREE.MathUtils.clamp(Math.atan2((sbw + ss) * 0.5 - (pb + ps) * 0.5, 6.6) * rollMult, -0.28, 0.28);
+      const rollMult = this.boatType === 'catamaran' ? 0.58 : sl ? 0.5 : 0.88; // a heavy lead keel holds the sloop steady
+      const tgtPitch = THREE.MathUtils.clamp(Math.atan2((pb + sbw) * 0.5 - (ps + ss) * 0.5, fo + af), -0.34, 0.34);
+      const tgtRoll = THREE.MathUtils.clamp(Math.atan2((sbw + ss) * 0.5 - (pb + ps) * 0.5, si * 2) * rollMult, -0.28, 0.28);
       this._seaPitch = (this._seaPitch || 0) + (tgtPitch - (this._seaPitch || 0)) * Math.min(1, dt * 2.8);
       this._seaRoll = (this._seaRoll || 0) + (tgtRoll - (this._seaRoll || 0)) * Math.min(1, dt * 2.8);
 
@@ -601,14 +626,16 @@ export class HouseTank {
       for (const p of this.propellers) p.rotation.z += spin;
     }
 
+    if (sl) animateSloop(this, dt, windMph * 0.447);
+
     this._wakeEmit = (this._wakeEmit || 0) - dt;
     if (this.speed > 0.35 && this._wakeEmit <= 0) {
       this._wakeEmit = 0.12;
-      const wakeXs = [-3.3, 0, 3.3];
+      const wakeXs = sl ? [0] : [-3.3, 0, 3.3];
       for (const wx of wakeXs) {
         const sp = this.wakeParticles.find((w) => w.userData.life <= 0);
         if (!sp) break;
-        const p = new THREE.Vector3(wx + (Math.random() - 0.5) * 1.6, FLOAT_DRAFT + 0.04, HULL.sternZ + 0.3);
+        const p = new THREE.Vector3(wx + (Math.random() - 0.5) * (sl ? 0.9 : 1.6), FLOAT_DRAFT + 0.04, sl ? 6.4 : HULL.sternZ + 0.3);
         this.group.localToWorld(p);
         sp.position.copy(p);
         sp.userData.life = 1.3 + Math.random() * 0.7;

@@ -853,6 +853,8 @@ export class WeatherSystem {
         uniform mat4 uHullInv;
         uniform vec4 uHull;
         uniform vec2 uHullZ;
+        uniform vec3 uLowB;
+        uniform vec2 uLowZ;
         varying float vHullCull;
         void main() {
           vec3 halfB = vec3(uBox.x * 0.5, 0.0, uBox.z * 0.5);
@@ -861,7 +863,7 @@ export class WeatherSystem {
           p.y = mod(p.y, uBox.y);
           p.z = mod(p.z + halfB.z, uBox.z) - halfB.z;
           vec3 lpH = (uHullInv * (modelMatrix * vec4(p, 1.0))).xyz;
-          vHullCull = (uHull.w > 0.5 && (((abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) || (abs(lpH.x) < 4.5 && lpH.y > 0.1 && lpH.y < 2.52 && lpH.z > -7.0 && lpH.z < 7.2)))) ? 1.0 : 0.0;
+          vHullCull = (uHull.w > 0.5 && (((abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) || (abs(lpH.x) < uLowB.x && lpH.y > uLowB.y && lpH.y < uLowB.z && lpH.z > uLowZ.x && lpH.z < uLowZ.y)))) ? 1.0 : 0.0;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           vCamDist = length(mv.xyz);
           gl_PointSize = clamp(uSize * (320.0 / max(1.0, -mv.z)), 1.5, 22.0);
@@ -934,6 +936,8 @@ export class WeatherSystem {
         uniform mat4 uHullInv;
         uniform vec4 uHull;
         uniform vec2 uHullZ;
+        uniform vec3 uLowB;
+        uniform vec2 uLowZ;
         varying float vHullCull;
         void main() {
           vec3 p = position + uOffset;
@@ -942,7 +946,7 @@ export class WeatherSystem {
           p.z = mod(p.z + 24.0, 48.0) - 24.0;
           p -= uTail * aEnd;
           vec3 lpH = (uHullInv * (modelMatrix * vec4(p, 1.0))).xyz;
-          vHullCull = (uHull.w > 0.5 && (((abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) || (abs(lpH.x) < 4.5 && lpH.y > 0.1 && lpH.y < 2.52 && lpH.z > -7.0 && lpH.z < 7.2)))) ? 1.0 : 0.0;
+          vHullCull = (uHull.w > 0.5 && (((abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) || (abs(lpH.x) < uLowB.x && lpH.y > uLowB.y && lpH.y < uLowB.z && lpH.z > uLowZ.x && lpH.z < uLowZ.y)))) ? 1.0 : 0.0;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           vEnd = aEnd;
           vCamDist = length(mv.xyz);
@@ -1078,6 +1082,8 @@ export class WeatherSystem {
         uniform mat4 uHullInv;
         uniform vec4 uHull;
         uniform vec2 uHullZ;
+        uniform vec3 uLowB;
+        uniform vec2 uLowZ;
         varying float vHullCull;
         void main() {
           vec3 p = position + uOffset;
@@ -1085,7 +1091,7 @@ export class WeatherSystem {
           p.z = mod(p.z + 30.0, 60.0) - 30.0;
           p.y = position.y + sin(uTime * 3.0 + position.x * 1.7 + position.z) * 0.08;
           vec3 lpH = (uHullInv * (modelMatrix * vec4(p, 1.0))).xyz;
-          vHullCull = (uHull.w > 0.5 && (((abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) || (abs(lpH.x) < 4.5 && lpH.y > 0.1 && lpH.y < 2.52 && lpH.z > -7.0 && lpH.z < 7.2)))) ? 1.0 : 0.0;
+          vHullCull = (uHull.w > 0.5 && (((abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) || (abs(lpH.x) < uLowB.x && lpH.y > uLowB.y && lpH.y < uLowB.z && lpH.z > uLowZ.x && lpH.z < uLowZ.y)))) ? 1.0 : 0.0;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_PointSize = clamp(0.42 * (300.0 / max(1.0, -mv.z)), 1.5, 18.0);
           gl_Position = projectionMatrix * mv;
@@ -1513,6 +1519,7 @@ export class WeatherSystem {
         uHullInv: { value: new THREE.Matrix4() },
         uHull: { value: new THREE.Vector4(3.5, 2.4, 4.93, 0.0) }, // halfX, minY, maxY, enabled
         uHullZ: { value: new THREE.Vector2(-4.5, 5.7) },
+        uLowB: { value: new THREE.Vector3(4.5, 0.1, 2.52) }, uLowZ: { value: new THREE.Vector2(-7.0, 7.2) }, // r31: below deck (half width, floor, ceiling)
       };
     }
     return this._hullU;
@@ -1524,7 +1531,7 @@ export class WeatherSystem {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uHullInv = hu.uHullInv;
       shader.uniforms.uHull = hu.uHull;
-      shader.uniforms.uHullZ = hu.uHullZ;
+      shader.uniforms.uHullZ = hu.uHullZ; shader.uniforms.uLowB = hu.uLowB; shader.uniforms.uLowZ = hu.uLowZ;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vHullW;')
         .replace('#include <project_vertex>', `#include <project_vertex>
@@ -1534,11 +1541,11 @@ export class WeatherSystem {
           #endif
           vHullW = (modelMatrix * hullW).xyz;`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vHullW;\nuniform mat4 uHullInv;\nuniform vec4 uHull;\nuniform vec2 uHullZ;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vHullW;\nuniform mat4 uHullInv;\nuniform vec4 uHull;\nuniform vec2 uHullZ;\nuniform vec3 uLowB;\nuniform vec2 uLowZ;')
         .replace('void main() {', `void main() {
           if (uHull.w > 0.5) {
             vec3 hl = (uHullInv * vec4(vHullW, 1.0)).xyz;
-            if (((abs(hl.x) < uHull.x && hl.y > uHull.y && hl.y < uHull.z && hl.z > uHullZ.x && hl.z < uHullZ.y) || (abs(hl.x) < 4.5 && hl.y > 0.1 && hl.y < 2.52 && hl.z > -7.0 && hl.z < 7.2))) discard;
+            if (((abs(hl.x) < uHull.x && hl.y > uHull.y && hl.y < uHull.z && hl.z > uHullZ.x && hl.z < uHullZ.y) || (abs(hl.x) < uLowB.x && hl.y > uLowB.y && hl.y < uLowB.z && hl.z > uLowZ.x && hl.z < uLowZ.y))) discard;
           }`);
     };
     mat.customProgramCacheKey = () => 'hullclip-r29';
@@ -1553,11 +1560,16 @@ export class WeatherSystem {
     }
   }
 
-  setHull(tankMatrixWorld, halfX) {
+  setHull(tankMatrixWorld, halfX, small = false) {
     if (!this._stormClipped) this._clipStormWalls();
     const u = this._hullUniforms();
     u.uHullInv.value.copy(tankMatrixWorld).invert();
     u.uHull.value.x = halfX;
+    if (this._smallHull !== small) {
+      this._smallHull = small;
+      if (small) { u.uHull.value.y = 1.7; u.uHull.value.z = 2.44; u.uHullZ.value.set(-3.5, 2.2); u.uLowB.value.set(1.45, 0.05, 1.86); u.uLowZ.value.set(-6, 2.15); }
+      else { u.uHull.value.y = 2.4; u.uHull.value.z = 4.93; u.uHullZ.value.set(-4.5, 5.7); u.uLowB.value.set(4.5, 0.1, 2.52); u.uLowZ.value.set(-7, 7.2); }
+    }
     u.uHull.value.w = 1.0;
   }
 
@@ -2473,7 +2485,7 @@ export class WeatherSystem {
       const nearHull = (x, y, z, pad) => {
         if (!hullOn) return Math.hypot(x - anchorPos.x, z - anchorPos.z) < 6.8 && y - anchorPos.y < 6.8;
         hv.set(x, y, z).applyMatrix4(hullInv);
-        return Math.abs(hv.x) < 4.7 + pad && hv.y > -1 && hv.y < 7.2 + pad && hv.z > -11 - pad && hv.z < 10 + pad;
+        return Math.abs(hv.x) < (this._smallHull ? 2 : 4.7) + pad && hv.y > -1 && hv.y < (this._smallHull ? 4.4 : 7.2) + pad && hv.z > -11 - pad && hv.z < 10 + pad;
       };
       const updateBatch = (mesh, startIdx, maxCnt, activeCnt, isSheet, pad = 1.2) => {
         for (let i = 0; i < maxCnt; i++) {

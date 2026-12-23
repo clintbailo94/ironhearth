@@ -1,13 +1,14 @@
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, roomAt, isIndoorSpot } from './dims.js?v=20261222142838';
+import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, roomAt, isIndoorSpot, isSloop } from './dims.js?v=20261223204323';
+import { buildSloopLayout } from './sloop-interior.js?v=20261223204323';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261222142838';
-import { separateCoplanar } from '../graphics/separate.js?v=20261222142838';
-import { makePuffSprite } from './tank.js?v=20261222142838';
-import { buildLayout } from './interior-layout.js?v=20261222142838';
-import { makeVeneer, makeCeilingBoards, finishParts } from '../graphics/surfaces.js?v=20261222142838';
-import { Mirrors } from '../graphics/mirrors.js?v=20261222142838';
-import { makeFire } from './effects.js?v=20261222142838';
-import { BATH } from './wetroom.js?v=20261222142838';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261223204323';
+import { separateCoplanar } from '../graphics/separate.js?v=20261223204323';
+import { makePuffSprite } from './tank.js?v=20261223204323';
+import { buildLayout } from './interior-layout.js?v=20261223204323';
+import { makeVeneer, makeCeilingBoards, finishParts } from '../graphics/surfaces.js?v=20261223204323';
+import { Mirrors } from '../graphics/mirrors.js?v=20261223204323';
+import { makeFire } from './effects.js?v=20261223204323';
+import { BATH } from './wetroom.js?v=20261223204323';
 
 // Which rooms are joined, and by which door (no door = always open)
 const ROOM_LINKS = [
@@ -15,6 +16,7 @@ const ROOM_LINKS = [
   ['cinema', 'hallway', 'door_cinema'], ['suite', 'hallway', 'door_suite'], ['engine', 'hallway', 'door_engine'],
   ['hallway', 'saloon'], ['saloon', 'cockpit', 'door_cockpit'], ['saloon', 'foredeck', 'door_foredeck'],
   ['saloon', 'bridge', 'door_bridge_hatch'], ['cockpit', 'sidedeck'], ['foredeck', 'sidedeck'],
+  ['forepeak', 'cabin'], ['heads', 'cabin'], ['cabin', 'cockpit', 'door_cockpit'], // the sloop
   ['cockpit', 'outside'], ['bridge', 'outside'], ['foredeck', 'outside'],
 ];
 
@@ -122,10 +124,31 @@ export function makeCrateLabelTex(title, bgHex = '#d6c29f', fgHex = '#2c1f14', s
   return tex;
 }
 
-const OUTSIDE_LAMPS = { saloon: 5, cockpit: 1.8, foredeck: 1.8, bridge: 1.5 };
+const OUTSIDE_LAMPS = { saloon: 5, cockpit: 1.8, foredeck: 1.8, bridge: 1.5, cabin: 1.6 };
 
 export class TankInterior {
   constructor(tankGroup, textures) {
+    this._init(tankGroup, textures);
+  }
+
+  /** r31: another boat was chosen that has a different layout: clear everything and fit it out again. */
+  rebuild() {
+    const { tankGroup, textures, quality } = this;
+    this.mirrors?.rt?.dispose?.();
+    const mats = new Set(), tex = new Set();
+    for (const g of [this.group, this.shellGroup]) {
+      g.traverse((o) => { o.geometry?.dispose?.(); for (const m of [].concat(o.material || [])) mats.add(m); });
+      tankGroup.remove(g);
+    }
+    for (const m of mats) if (!m.userData.keep) { for (const k in m) if (m[k]?.isTexture) tex.add(m[k]); m.dispose(); }
+    const shared = new Set(Object.values(textures));
+    for (const t of tex) if (!shared.has(t)) t.dispose();
+    for (const k of Object.keys(this)) delete this[k];
+    this._init(tankGroup, textures);
+    this.setQuality(quality);
+  }
+
+  _init(tankGroup, textures) {
     this.group = new THREE.Group();
     tankGroup.add(this.group);
     this.lowerDeckGroup = new THREE.Group();
@@ -315,7 +338,7 @@ export class TankInterior {
     this.mapTex.colorSpace = THREE.SRGBColorSpace;
     this._drawSeaChart(0, 0);
 
-    buildLayout(this);
+    if (isSloop()) buildSloopLayout(this); else buildLayout(this);
     this._initLightPool();
     this._mergeStaticInterior();
   }
@@ -1063,7 +1086,7 @@ export class TankInterior {
     const eye = this._poolEye || (this._poolEye = new THREE.Vector3());
     const lp = player?.localPos;
     if (lp) eye.set(lp.x, (lp.y || 0) + 1.4, lp.z);
-    if (player && (player.chaseView || player.mode !== 'inside')) eye.set(0, 3.9, -0.6);
+    if (player && (player.chaseView || player.mode !== 'inside')) eye.set(0, isSloop() ? 2.2 : 3.9, -0.6);
     const scored = [];
     for (const p of this.practicalLights) {
       if (p.light.intensity <= 0.001) { p._score = 0; continue; }
@@ -2407,6 +2430,9 @@ export class TankInterior {
       } else if (d.kind === 'hatch') {
         d.curRot = d.rotClosed + (d.rotOpen - d.rotClosed) * swing(d, 1.0);
         d.pivot.rotation.z = d.curRot;
+      } else if (d.kind === 'companion') { // r31: the hatch slides forward first, then the two leaves swing out
+        const k = swing(d, 1.3), a = THREE.MathUtils.smoothstep(k, 0, 0.55), b = THREE.MathUtils.smoothstep(k, 0.4, 1);
+        d.hatch.position.z = d.zShut - a * d.travel; d.leaves[0].rotation.y = -b * 2.5; d.leaves[1].rotation.y = b * 2.5;
       } else if (d.kind === 'slide') {
         d.curX = d.xClosed + (d.xOpen - d.xClosed) * swing(d, 0.85);
         d.mesh.position.x = d.curX;

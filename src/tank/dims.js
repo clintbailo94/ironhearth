@@ -1,12 +1,14 @@
 // r29: one source of truth for the size of the boat. Everything (interior, exterior, player, dog, ocean cut-out,
 // weather clipping) reads these numbers. The boat is ~19.2m long x 9.2m wide: double the r28 length and beam.
 // Local axes: -Z = bow, +X = starboard, Y up.
+// r31: a third, much smaller boat (the sloop) has its own numbers. setVessel() swaps them in place, so every file that
+// imports them keeps working (floor heights are live bindings, the objects are changed in place).
 export const BODY_SCALE_X = 1.0;
 export const LAYOUT_VERSION = 29;
 
-export const LOWER_FLOOR_Y = 0.35;  // below deck (2.08m headroom)
-export const UPPER_FLOOR_Y = 2.55;  // main deck
-export const ROOF_Y = 4.95;         // open-air bridge
+export let LOWER_FLOOR_Y = 0.35;  // below deck (2.08m headroom)
+export let UPPER_FLOOR_Y = 2.55;  // main deck
+export let ROOF_Y = 4.95;         // open-air bridge
 
 export const HULL = { halfX: 4.62, bowZ: -10.9, sternZ: 10.1 };
 
@@ -34,8 +36,100 @@ export const STAIRCASES = [
   { id: 'mainToBridge', fromFloor: 1, toFloor: 2, axis: 'z', minX: STAIR2.x0, maxX: STAIR2.x1, zBottom: STAIR2.zBottom, zTop: STAIR2.zTop, yBottom: UPPER_FLOOR_Y, yTop: ROOF_Y },
 ];
 
+// ---------------------------------------------------------------- the sloop (r31)
+// Drawn after the Burgess Ten Metre one-design of 1927 at full size: 17.9 m over all, 11.3 m on the waterline, 3.24 m beam.
+export let VESSEL = 'catamaran';
+export const isSloop = () => VESSEL === 'sloop';
+
+// Smooth curve through control points that never overshoots between them (monotone cubic)
+function curve(zs, vs) {
+  const n = zs.length, d = [], m = [];
+  for (let i = 0; i < n - 1; i++) d.push((vs[i + 1] - vs[i]) / (zs[i + 1] - zs[i]));
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (2 * d[i - 1] * d[i]) / (d[i - 1] + d[i]);
+  return (z) => {
+    if (z <= zs[0]) return vs[0];
+    if (z >= zs[n - 1]) return vs[n - 1];
+    let i = 0; while (z > zs[i + 1]) i++;
+    const h = zs[i + 1] - zs[i], t = (z - zs[i]) / h, t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * vs[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * vs[i + 1] + (t3 - t2) * h * m[i + 1];
+  };
+}
+const slBeam = curve([-9, -8, -6.5, -5, -3, -1, 0.8, 3, 5, 7, 8.9], [0.02, 0.36, 0.76, 1.08, 1.4, 1.57, 1.62, 1.57, 1.4, 1.08, 0.55]);
+const slSheer = curve([-9, -5, -1, 2.5, 6, 8.9], [2.3, 2.08, 1.92, 1.86, 1.9, 1.98]);
+const slBottom = curve([-9, -8.2, -7, -5.6, -4, -2.6, -1, 0.8, 3, 4.8, 5.9, 7.4, 8.9], [2.27, 1.78, 1.34, 0.88, 0.2, -0.1, -0.24, -0.28, -0.05, 0.5, 0.88, 1.3, 1.62]);
+export const SL = {
+  bow: -9, stern: 8.9, beam: slBeam, deckY: slSheer, bottom: slBottom,
+  roof: { z0: -3.5, z1: 2.2, top: 2.42 },              // coachroof (low cabin top)
+  well: { z0: 2.2, z1: 5.5, hx: 0.42, bench: 0.8, coam: 0.87, rampZ: 2.82, floorY: 1.28 }, // cockpit
+  portY: 2.15, ports: [[-2.6, 0.13], [-1.3, 0.2], [0.1, 0.2], [1.25, 0.2]], sky: { hx: 0.24, z0: -0.95, z1: -0.25 }, // portlights, skylight
+  hatch: { hx: 0.36, z0: 1.05 },                       // companionway opening in the coachroof
+  bulk: -2.1,                                          // main bulkhead at the mast
+  foreStep: -2.22, foreY: 0.3,                         // the forepeak floor is one step up, the hull rises there
+  helm: { z: 4.62 },
+};
+SL.coTop = (z) => slSheer(z) + 0.24 - 0.02 * (z - SL.well.z0); // top of the boards round the cockpit
+SL.roofHalf = (z) => Math.min(0.92, slBeam(z) - 0.6);
+/** Outside half width of the sloop's hull at a height. */
+SL.half = (z, y) => {
+  const b = slBottom(z), t = Math.min(1, Math.max(0, (y - b) / (slSheer(z) - b)));
+  return slBeam(z) * Math.pow(t * (2 - t), 0.45);
+};
+
+const SLOOP = {
+  floors: [0.08, 1.28, 12],
+  HULL: { halfX: 1.62, bowZ: -9, sternZ: 8.9 },
+  LOW: { halfX: 1.4, z0: -3.45, z1: 2.1 },
+  CABIN: { halfX: 0.92, z0: -3.5, z1: 2.2 },
+  DECK: { halfX: 1.62, aftZ: 8.3, foreZ: -8.1, taperZ: -8.1, bowHalfX: 0.4 },
+  FLY: { halfX: 0.9, z0: -3, z1: 2 },
+  stairs: [{ id: 'hullToMain', fromFloor: 0, toFloor: 1, axis: 'z', minX: -0.34, maxX: 0.34, zBottom: 1.1, zTop: 2.22, yBottom: 0.08, yTop: 1.28 }],
+};
+const BIG = {
+  floors: [LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y], HULL: { ...HULL }, LOW: { ...LOW }, CABIN: { ...CABIN }, DECK: { ...DECK }, FLY: { ...FLY },
+  stairs: [...STAIRCASES],
+};
+/** Swap to the numbers of the chosen boat. Returns true when the layout really changed (big boats share one). */
+export function setVessel(type) {
+  const was = isSloop();
+  VESSEL = type;
+  if (was === isSloop()) return false;
+  const d = isSloop() ? SLOOP : BIG;
+  [LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y] = d.floors;
+  for (const [o, k] of [[HULL, 'HULL'], [LOW, 'LOW'], [CABIN, 'CABIN'], [DECK, 'DECK'], [FLY, 'FLY']]) Object.assign(o, d[k]);
+  STAIRCASES.splice(0, STAIRCASES.length, ...d.stairs);
+  return true;
+}
+/** Saved positions only fit the boat they were saved on. */
+export const layoutTag = (type = VESSEL) => (type === 'sloop' ? 'sloop-31' : LAYOUT_VERSION);
+
+/** Floor height at a spot. Flat decks on the big boats; on the sloop the deck has sheer and the cockpit is sunk into it. */
+export function floorYAt(x, z, floor) {
+  if (!isSloop()) return floor === 2 ? ROOF_Y : floor === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y;
+  if (floor === 0) return z < SL.foreStep ? SL.foreY : LOWER_FLOOR_Y;
+  const w = SL.well, ax = Math.abs(x);
+  if (z < w.z0 || z > w.z1 || ax > w.coam + 0.1) return slSheer(z);
+  if (ax <= w.hx + 0.05) return UPPER_FLOOR_Y;
+  // two steps up to the side deck at the front of the cockpit
+  return UPPER_FLOOR_Y + (slSheer(z) - UPPER_FLOOR_Y) * Math.min(1, (ax - w.hx - 0.05) / (w.coam + 0.05 - w.hx));
+}
+/** Lowest thing above a spot on the floor below deck. */
+export function ceilingAt(x, z, floor) {
+  if (!isSloop()) return floor === 0 ? UPPER_FLOOR_Y - 0.24 : floor === 1 ? ROOF_Y - 0.24 : Infinity;
+  if (floor !== 0) return Infinity;
+  if (z > SL.roof.z0 + 0.1 && Math.abs(x) < SL.roofHalf(z) - 0.06) return SL.roof.top - 0.14;
+  return slSheer(z) - 0.12;
+}
+
+const SPAWNS = { big: { floor: 1, pos: [-0.35, 2.55, 2.35] }, sloop: { floor: 0, pos: [0.05, 0.08, 0.72] } };
+/** Safe spot: where you start, and where people go when the weather is bad. */
+export const homeSpot = () => (isSloop() ? SPAWNS.sloop : SPAWNS.big);
+/** Where you come back on board from the water. */
+export const boardSpot = () => (isSloop() ? [0, slSheer(7.95), 7.95] : [0.75, UPPER_FLOOR_Y, DECK.aftZ - 0.5]);
+
 /** Half width of the walkable main deck at a given Z (tapers toward the bow). */
 export function deckHalfX(z) {
+  if (isSloop()) return slBeam(z);
   if (z > DECK.taperZ) return DECK.halfX;
   const t = Math.min(1, (DECK.taperZ - z) / (DECK.taperZ - DECK.foreZ));
   return DECK.halfX + (DECK.bowHalfX - DECK.halfX) * t;
@@ -44,6 +138,10 @@ export function deckHalfX(z) {
 /** Distance a circle of radius r pokes past the outer limits of a floor (0 = fully on the deck). */
 export function boundsOverlap(x, z, floor, r) {
   let hx, z0, z1;
+  if (isSloop()) {
+    if (floor === 0) { hx = Math.min(SL.half(z, floorYAt(x, z, 0) + 0.35), SL.half(z, 1.5)) - 0.04; z0 = LOW.z0; z1 = LOW.z1; }
+    else { hx = Math.min(slBeam(z - r), slBeam(z + r)) + 0.1; z0 = DECK.foreZ; z1 = DECK.aftZ; } // feet stay inside the toe rail
+  } else
   if (floor === 2) { hx = FLY.halfX - 0.05; z0 = FLY.z0 + 0.05; z1 = FLY.z1 - 0.05; }
   else if (floor === 1) { hx = deckHalfX(z - r) - 0.04; z0 = DECK.foreZ; z1 = DECK.aftZ; }
   else { hx = LOW.halfX - 0.05; z0 = LOW.z0 + 0.05; z1 = LOW.z1 - 0.05; }
@@ -58,12 +156,17 @@ export function boundsOverlap(x, z, floor, r) {
 /** True when a spot is under cover (cabin or below deck). */
 export function isIndoorSpot(x, z, floor) {
   if (floor === 0) return true;
-  if (floor === 2) return false;
+  if (floor === 2 || isSloop()) return false;
   return Math.abs(x) < CABIN.halfX + 0.08 && z > CABIN.z0 - 0.08 && z < CABIN.z1 + 0.08;
 }
 
 /** Which room a spot belongs to (used for lights, sound and room names). */
 export function roomAt(x, z, floor) {
+  if (isSloop()) {
+    if (floor === 0) return z < SL.bulk ? 'forepeak' : x < -0.3 && z < -1.15 ? 'heads' : 'cabin';
+    if (z < SL.roof.z0) return 'foredeck';
+    return z > SL.well.z0 && Math.abs(x) < SL.well.coam ? 'cockpit' : z > SL.well.z1 ? 'cockpit' : 'sidedeck';
+  }
   if (floor === 2) return 'bridge';
   if (floor === 1) {
     if (isIndoorSpot(x, z, 1)) return 'saloon';
@@ -81,4 +184,7 @@ export const ROOM_NAMES = {
   suite: 'Grand Suite (Below Deck)', engine: 'Engine Room (Below Deck)', bedroom: 'Master Bedroom (Below Deck)',
   wetroom: 'Wet Room (Below Deck)', cinema: 'Entertainment Room (Below Deck)', storage: 'Storage & Provisions (Below Deck)',
   hallway: 'Below-Deck Hallway',
+  cabin: 'Main Cabin', forepeak: 'Forward Cabin', heads: 'Washroom',
 };
+const SLOOP_NAMES = { cockpit: 'Cockpit', foredeck: 'Foredeck', sidedeck: 'Side Deck' };
+export const roomName = (id) => (isSloop() && SLOOP_NAMES[id]) || ROOM_NAMES[id];

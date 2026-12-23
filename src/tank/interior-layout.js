@@ -2,11 +2,11 @@
 // bedroom, wet room, reading nook, entertainment room, storage, engine room), main deck (galley, dinette, saloon, indoor
 // helm, side decks, foredeck lounge, big aft patio) and the open-air bridge. Pieces that existed before are placed with place().
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y as Y0, UPPER_FLOOR_Y as Y1, ROOF_Y as Y2, LOW, CABIN, DECK, FLY, STAIR1, STAIR2, deckHalfX } from './dims.js?v=20261222142838';
-import { makeHerringboneCarpetTex, makePaintingTex } from './interior.js?v=20261222142838';
-import { buildWetRoom } from './wetroom.js?v=20261222142838';
-import { makeWaterMaterial } from './effects.js?v=20261222142838';
-import { makePanelRunner, buildDetails } from './details.js?v=20261222142838';
+import { LOWER_FLOOR_Y as Y0, UPPER_FLOOR_Y as Y1, ROOF_Y as Y2, LOW, CABIN, DECK, FLY, STAIR1, STAIR2, deckHalfX } from './dims.js?v=20261223204323';
+import { makeHerringboneCarpetTex, makePaintingTex } from './interior.js?v=20261223204323';
+import { buildWetRoom } from './wetroom.js?v=20261223204323';
+import { makeWaterMaterial } from './effects.js?v=20261223204323';
+import { makePanelRunner, buildDetails } from './details.js?v=20261223204323';
 
 const CEIL0 = 2.43;          // underside of the ceiling below deck
 const CEIL1 = Y2 - 0.19;     // underside of the cabin ceiling

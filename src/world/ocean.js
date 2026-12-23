@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SL, isSloop } from '../tank/dims.js?v=20261223204323';
 
 // r11: open-sea storm ocean for Earth journeys.
 // One camera-following grid with Gerstner swells, crest foam, sky reflection (free CC0 Poly Haven
@@ -105,6 +106,8 @@ const FRAG = /* glsl */ `
   uniform vec2 uTankFwd;
   uniform float uTankSpeed;
   uniform float uHullCut;
+  uniform vec3 uProf[33];
+  uniform float uSmall;
   uniform mat4 uInvTankMat;
   uniform float uFlash;
   uniform vec3 uFogColor;
@@ -135,8 +138,17 @@ const FRAG = /* glsl */ `
     // r27c: exact 3D boat-local hull cutout — ONLY active while camera is inside the boat (invisible from outside!)
     if (uHullCut > 0.5) {
       vec3 lp = (uInvTankMat * vec4(vWorld, 1.0)).xyz;
+      if (uSmall > 0.5) {
+        // r31: the sloop's cabin sits below the sea, so cut out the exact shape of her hull (half width, keel line and deck line every 56 cm)
+        float f = (lp.z + 9.0) / 17.9 * 32.0;
+        if (f > 0.0 && f < 32.0) {
+          int i = int(floor(f)); vec3 pr = mix(uProf[i], uProf[i + 1], fract(f));
+          float t = clamp((lp.y - pr.y) / (pr.z - pr.y), 0.0, 1.0);
+          if (lp.y > pr.y + 0.02 && lp.y < pr.z + 0.75 && abs(lp.x) < pr.x * pow(t * (2.0 - t), 0.45) - 0.02) discard;
+        }
+      } else
       if (abs(lp.x) < 4.58 && lp.z > -7.05 && lp.z < 8.6 && lp.y > -5.0 && lp.y < 4.9) discard;
-      if (abs(lp.x) < 2.1 && lp.z > -9.6 && lp.z < -7.0 && lp.y > 1.8 && lp.y < 4.9) discard;
+      if (uSmall < 0.5 && abs(lp.x) < 2.1 && lp.z > -9.6 && lp.z < -7.0 && lp.y > 1.8 && lp.y < 4.9) discard;
     }
     vec3 N = normalize(vNormal);
     vec2 uv1 = vWorld.xz * 0.045 + uTime * vec2(0.021, 0.014);
@@ -196,16 +208,16 @@ const FRAG = /* glsl */ `
     float along = dot(rel, uTankFwd);
     float signedSide = rel.x * uTankFwd.y - rel.y * uTankFwd.x;
     // r29: one foam ring round the 9 m wide hull, and a wake off each side of the stern
-    float sideP = abs(signedSide - 3.3);
-    float sideS = abs(signedSide + 3.3);
-    float sideH = max(abs(signedSide) - 2.7, 0.0);
-    float e = (sideH * sideH) / 6.2 + (along * along) / 128.0;
+    float sideP = abs(signedSide - mix(3.3, 0.45, uSmall));
+    float sideS = abs(signedSide + mix(3.3, 0.45, uSmall));
+    float sideH = max(abs(signedSide) - mix(2.7, 0.7, uSmall), 0.0);
+    float e = (sideH * sideH) / mix(6.2, 1.35, uSmall) + (along * along) / mix(128.0, 58.0, uSmall);
     float fh = foamNoiseHull(vWorld.xz);
     float ew = e + (fh - 0.5) * 0.5 + n1.y * 0.2;
     float ring = smoothstep(0.45, 0.62, ew) * (1.0 - smoothstep(0.7, 1.08, ew));
     float hull = ring * smoothstep(0.42, 0.8, fh + n2.x * 0.4) * (0.3 + 0.65 * smoothstep(-2.0, 11.0, along));
-    float wakeP = smoothstep(9.5, 66.0, -along) * (1.0 - smoothstep(0.0, 0.55 + abs(along) * 0.14, sideP));
-    float wakeS = smoothstep(9.5, 66.0, -along) * (1.0 - smoothstep(0.0, 0.55 + abs(along) * 0.14, sideS));
+    float wakeP = smoothstep(mix(9.5, 5.5, uSmall), mix(66.0, 40.0, uSmall), -along) * (1.0 - smoothstep(0.0, mix(0.55, 0.3, uSmall) + abs(along) * mix(0.14, 0.09, uSmall), sideP));
+    float wakeS = smoothstep(mix(9.5, 5.5, uSmall), mix(66.0, 40.0, uSmall), -along) * (1.0 - smoothstep(0.0, mix(0.55, 0.3, uSmall) + abs(along) * mix(0.14, 0.09, uSmall), sideS));
     float wake = max(wakeP, wakeS) * (1.0 - smoothstep(38.0, 115.0, -along));
     float churn = clamp(hull * (0.32 + uTankSpeed * 0.35) + wake * uTankSpeed * 0.4 * smoothstep(0.35, 0.8, fh), 0.0, 1.0);
     float foam = clamp(crest * (0.35 + foamNoise * 0.9) + churn * (0.4 + foamNoise), 0.0, 1.0);
@@ -312,6 +324,8 @@ export class Ocean {
       uTank: { value: new THREE.Vector3() },
       uTankFwd: { value: new THREE.Vector2(0, -1) },
       uHullCut: { value: 1 },
+      uSmall: { value: 0 },
+      uProf: { value: Array.from({ length: 33 }, (_, i) => { const z = -9 + (17.9 * i) / 32; return new THREE.Vector3(SL.beam(z), SL.bottom(z), SL.deckY(z)); }) },
       uInvTankMat: { value: new THREE.Matrix4() },
       uTankSpeed: { value: 0 },
       uFlash: { value: 0 },
@@ -440,6 +454,7 @@ export class Ocean {
     u.uTank.value.copy(o.tankPos);
     u.uTankFwd.value.set(o.tankFwd.x, o.tankFwd.z).normalize();
     u.uTankSpeed.value = Math.min(1, o.tankSpeed / 3.6);
+    u.uSmall.value = isSloop() ? 1 : 0;
     u.uHullCut.value = o.hullCut != null ? o.hullCut : 1;
     if (o.invTankMat) u.uInvTankMat.value.copy(o.invTankMat);
     u.uLampA.value.copy(o.lampA);

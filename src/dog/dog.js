@@ -1,6 +1,13 @@
 import * as THREE from 'three';
-import { BODY_SCALE_X, HULL, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, boundsOverlap, isIndoorSpot } from '../tank/dims.js?v=20261222142838';
-import { isPleasantWeather } from '../player/player.js?v=20261222142838';
+import { BODY_SCALE_X, HULL, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, boundsOverlap, isIndoorSpot, isSloop, floorYAt } from '../tank/dims.js?v=20261223204323';
+import { isPleasantWeather } from '../player/player.js?v=20261223204323';
+
+// Rusty's favourite spots on each kind of boat: [x, z]; the sloop's cabin is one floor down
+const BIG_SPOTS = { home: [-0.9, 1.9], sleep: [-0.9, 1.9], window: [1.9, -1.6], doorway: [-1.6, -0.2], bedSide: [-3.0, -0.7], gotUp: [-2.6, -0.6], hide: [-2.9, -1.2], aboard: [0.3, 7.2] };
+const SLOOP_SPOTS = { home: [0.2, 0.2], sleep: [0.2, -0.75], window: [0.2, -1.4], doorway: [0.3, -1.6], bedSide: [0.2, -2.85], gotUp: [0.35, -2.75], hide: [0.35, -2.75], aboard: [0, 7.95] };
+const spot_ = (k) => (isSloop() ? SLOOP_SPOTS : BIG_SPOTS)[k];
+/** The floor Rusty's home is on. */
+const homeY = () => (isSloop() ? LOWER_FLOOR_Y : UPPER_FLOOR_Y);
 
 export class DogCompanion {
   constructor(tankGroup, scene, route, sound, textures = null) {
@@ -228,6 +235,22 @@ export class DogCompanion {
     }
   }
 
+  /** r31: go to the safe starting spot of whichever boat this is. */
+  goHome() {
+    const [x, z] = spot_('home');
+    this.localPos.set(x, homeY(), z); this.targetLocal.copy(this.localPos);
+    this.behavior = 'sit'; this.behaviorTimer = 6; this._restYaw = null; this._gy = null;
+  }
+
+  /** Put him where he stands. localPos.y says which floor he is on; on the sloop the real height follows the deck and steps. */
+  _ground(dt) {
+    this.group.position.copy(this.localPos); this.group.position.x *= BODY_SCALE_X;
+    if (!isSloop() || this.behavior === 'dog_bed') { this._gy = null; return; }
+    const y = floorYAt(this.localPos.x, this.localPos.z, this.localPos.y >= UPPER_FLOOR_Y - 0.3 ? 1 : 0);
+    this._gy = this._gy == null || Math.abs(y - this._gy) > 0.7 ? y : this._gy + (y - this._gy) * (1 - Math.exp(-dt * 14));
+    this.group.position.y = this._gy;
+  }
+
   callToPlayer(player) {
     this.behavior = 'follow';
     this.behaviorTimer = 14;
@@ -302,6 +325,7 @@ export class DogCompanion {
         if (this._canStandAt(tx, tz, fy)) return [tx, tz];
       }
     }
+    if (isSloop()) return fy >= UPPER_FLOOR_Y - 0.3 ? [0, 3.3] : [0.2, 0.2];
     if (fy >= ROOF_Y - 0.3) return [-1.4, 0.2];
     if (fy >= UPPER_FLOOR_Y - 0.3) return [-0.8, 1.9];
     return [-0.45, 1.7];
@@ -310,7 +334,7 @@ export class DogCompanion {
   update(dt, player, tank, zombies, state, theme, addLog, weather = null) {
     this.stayIn = !isPleasantWeather(weather) && player.chaseView; // seen from outside in bad weather: everyone is indoors
     if (this.stayIn && !this.isOutside && this.localPos.y > UPPER_FLOOR_Y - 0.4 && !isIndoorSpot(this.localPos.x, this.localPos.z, this.localPos.y > ROOF_Y - 0.4 ? 2 : 1)) {
-      this.localPos.set(-0.8, UPPER_FLOOR_Y, 1.9); this.targetLocal.copy(this.localPos); this.behavior = 'sit'; this.behaviorTimer = 8;
+      this.goHome(); this.behaviorTimer = 8;
     }
     if (this.barkCooldown > 0) this.barkCooldown = Math.max(0, this.barkCooldown - dt);
     if (this.whimperCooldown > 0) this.whimperCooldown = Math.max(0, this.whimperCooldown - dt);
@@ -348,7 +372,7 @@ export class DogCompanion {
       this.isOutside = false;
       this.isSwimming = false;
       this.tankGroup.add(this.group);
-      this.localPos.set(0.3, UPPER_FLOOR_Y, 7.2);
+      this.localPos.set(spot_('aboard')[0], UPPER_FLOOR_Y, spot_('aboard')[1]);
       this.behavior = 'follow';
       if (wasSwimming && addLog) addLog(`${state.config.dogName} climbed back aboard with you!`, 'info');
     } else if (this.isOutside) {
@@ -398,14 +422,14 @@ export class DogCompanion {
         this._dogBedApproachTimer = 0;
         // If Rusty was on another deck, bring him into the bedroom doorway so he walks right over
         if (Math.abs(this.localPos.y - LOWER_FLOOR_Y) > 0.5) {
-          this.localPos.set(-1.6, LOWER_FLOOR_Y, -0.2);
+          this.localPos.set(spot_('doorway')[0], LOWER_FLOOR_Y, spot_('doorway')[1]);
         }
-        this.targetLocal.set(-3.0, LOWER_FLOOR_Y, -0.7);
+        this.targetLocal.set(spot_('bedSide')[0], LOWER_FLOOR_Y, spot_('bedSide')[1]);
       }
     } else if (this.behavior === 'dog_bed' || this.behavior === 'to_dog_bed') {
       // Player got up -> Rusty hops off the bed back onto the bedroom walkway
-      this.localPos.set(-2.6, LOWER_FLOOR_Y, -0.6);
-      this.targetLocal.set(-2.6, LOWER_FLOOR_Y, -0.6);
+      this.localPos.set(spot_('gotUp')[0], LOWER_FLOOR_Y, spot_('gotUp')[1]);
+      this.targetLocal.copy(this.localPos);
       this.behavior = 'follow';
       this.behaviorTimer = 8;
     }
@@ -421,9 +445,9 @@ export class DogCompanion {
     if (scaredByStorm) {
       if (this.behavior !== 'hide_storm') {
         this.behavior = 'hide_storm';
-        this.targetLocal.set(-2.9, LOWER_FLOOR_Y, -1.2); // under the bedroom bunk
+        this.targetLocal.set(spot_('hide')[0], LOWER_FLOOR_Y, spot_('hide')[1]); // under the bedroom bunk
         this.behaviorTimer = 15;
-        if (addLog) addLog(`${state.config.dogName} is scared of the storm and crawled under the bed.`, 'warn');
+        if (addLog) addLog(`${state.config.dogName} is scared of the storm and ${isSloop() ? 'curled up by the forward berth' : 'crawled under the bed'}.`, 'warn');
       }
       if (this.whimperCooldown <= 0) {
         this.whimperCooldown = 7 + Math.random() * 6;
@@ -460,7 +484,7 @@ export class DogCompanion {
           // Keep outside boat hull footprint
           const testLocal = new THREE.Vector3(nx, 1.5, nz);
           tank.group.worldToLocal(testLocal);
-          const hitsHull = Math.abs(testLocal.x) < 2.45 && testLocal.z > -5.15 && testLocal.z < 4.72;
+          const hitsHull = isSloop() ? Math.abs(testLocal.x) < 2.0 && testLocal.z > HULL.bowZ && testLocal.z < HULL.sternZ + 0.1 : Math.abs(testLocal.x) < 2.45 && testLocal.z > -5.15 && testLocal.z < 4.72;
           if (!hitsHull) {
             this.worldPos.x = nx;
             this.worldPos.z = nz;
@@ -521,8 +545,7 @@ export class DogCompanion {
     } else {
       if (this.behavior === 'to_dog_bed') {
         this._dogBedApproachTimer = (this._dogBedApproachTimer || 0) + dt;
-        const approachX = -3.0;
-        const approachZ = -0.7;
+        const [approachX, approachZ] = spot_('bedSide');
         this.targetLocal.set(approachX, LOWER_FLOOR_Y, approachZ);
         const distToBedSide = Math.hypot(this.localPos.x - approachX, this.localPos.z - approachZ);
         if (distToBedSide < 0.35 || this._dogBedApproachTimer > 2.2) {
@@ -549,11 +572,11 @@ export class DogCompanion {
           this._roofHopTimer = 3.2;
         } else if (roll < roofChance + 0.30) {
           this.behavior = 'sleep';
-          this.targetLocal.set(-0.9, UPPER_FLOOR_Y, 1.9);
+          this.targetLocal.set(spot_('sleep')[0], homeY(), spot_('sleep')[1]);
           this.behaviorTimer = 14 + Math.random() * 10;
         } else if (roll < roofChance + 0.50) {
           this.behavior = 'window';
-          this.targetLocal.set(1.9, UPPER_FLOOR_Y, -1.6);
+          this.targetLocal.set(spot_('window')[0], homeY(), spot_('window')[1]);
           this.behaviorTimer = 10 + Math.random() * 8;
         } else if (bridgeOk && roll < roofChance + 0.68) {
           this.behavior = 'conservatory';
@@ -587,7 +610,7 @@ export class DogCompanion {
       if (Math.abs(this.targetLocal.y - this.localPos.y) > 0.5) {
         const toOrFromRoof = this.targetLocal.y > UPPER_FLOOR_Y + 0.5 || this.localPos.y > UPPER_FLOOR_Y + 0.5;
         this.localPos.y = this.targetLocal.y;
-        const [sx, sz] = this._findFreeSpot(
+        const [sx, sz] = isSloop() ? this._findFreeSpot(this.localPos.y > 0.7 ? 0 : 0.2, this.localPos.y > 0.7 ? 3.1 : 0.3, this.localPos.y) : this._findFreeSpot(
           this.localPos.y > ROOF_Y - 0.3 ? -1.6 : this.localPos.y < UPPER_FLOOR_Y - 0.3 ? -0.45 : toOrFromRoof ? -1.9 : -0.3,
           this.localPos.y > ROOF_Y - 0.3 ? 2.6 : this.localPos.y < UPPER_FLOOR_Y - 0.3 ? 1.8 : toOrFromRoof ? 0.8 : -1.6,
           this.localPos.y
@@ -685,7 +708,7 @@ export class DogCompanion {
         if (this._restYaw !== null && this._restYaw !== undefined) this.group.rotation.y = this._restYaw;
       }
 
-      this.group.position.copy(this.localPos); this.group.position.x *= BODY_SCALE_X;
+      this._ground(dt);
       }
     }
     this.isWalking = isMoving;
