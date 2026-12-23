@@ -1,4 +1,4 @@
-import { layoutTag } from '../tank/dims.js?v=20261223204323';
+import { layoutTag } from '../tank/dims.js?v=20261223223119';
 const SAVE_KEY = 'ironhearth_3d_save_v1';
 
 export function hasSavedGame() {
@@ -49,7 +49,7 @@ export function loadSavedGame() {
     const parsed = JSON.parse(raw);
     if (parsed?.state?.config) {
       const bt = parsed.state.config.boatType;
-      if (bt !== 'catamaran' && bt !== 'trawler' && bt !== 'sloop') {
+      if (bt !== 'catamaran' && bt !== 'trawler' && bt !== 'sloop' && bt !== 'ketch') {
         parsed.state.config.boatType = 'catamaran';
       }
     }

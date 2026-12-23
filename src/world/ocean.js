@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SL, isSloop } from '../tank/dims.js?v=20261223204323';
+import { SL, isSloop } from '../tank/dims.js?v=20261223223119';
 
 // r11: open-sea storm ocean for Earth journeys.
 // One camera-following grid with Gerstner swells, crest foam, sky reflection (free CC0 Poly Haven
@@ -107,6 +107,7 @@ const FRAG = /* glsl */ `
   uniform float uTankSpeed;
   uniform float uHullCut;
   uniform vec3 uProf[33];
+  uniform vec2 uProfZ;
   uniform float uSmall;
   uniform mat4 uInvTankMat;
   uniform float uFlash;
@@ -140,7 +141,7 @@ const FRAG = /* glsl */ `
       vec3 lp = (uInvTankMat * vec4(vWorld, 1.0)).xyz;
       if (uSmall > 0.5) {
         // r31: the sloop's cabin sits below the sea, so cut out the exact shape of her hull (half width, keel line and deck line every 56 cm)
-        float f = (lp.z + 9.0) / 17.9 * 32.0;
+        float f = (lp.z - uProfZ.x) / uProfZ.y * 32.0;
         if (f > 0.0 && f < 32.0) {
           int i = int(floor(f)); vec3 pr = mix(uProf[i], uProf[i + 1], fract(f));
           float t = clamp((lp.y - pr.y) / (pr.z - pr.y), 0.0, 1.0);
@@ -325,7 +326,7 @@ export class Ocean {
       uTankFwd: { value: new THREE.Vector2(0, -1) },
       uHullCut: { value: 1 },
       uSmall: { value: 0 },
-      uProf: { value: Array.from({ length: 33 }, (_, i) => { const z = -9 + (17.9 * i) / 32; return new THREE.Vector3(SL.beam(z), SL.bottom(z), SL.deckY(z)); }) },
+      uProf: { value: Array.from({ length: 33 }, () => new THREE.Vector3()) }, uProfZ: { value: new THREE.Vector2(-9, 17.9) },
       uInvTankMat: { value: new THREE.Matrix4() },
       uTankSpeed: { value: 0 },
       uFlash: { value: 0 },
@@ -455,6 +456,10 @@ export class Ocean {
     u.uTankFwd.value.set(o.tankFwd.x, o.tankFwd.z).normalize();
     u.uTankSpeed.value = Math.min(1, o.tankSpeed / 3.6);
     u.uSmall.value = isSloop() ? 1 : 0;
+    if (isSloop() && this._profOf !== SL.beam) { // r32: read the shape of whichever small boat is in the water
+      this._profOf = SL.beam; u.uProfZ.value.set(SL.bow, SL.stern - SL.bow);
+      u.uProf.value.forEach((v, i) => { const z = SL.bow + ((SL.stern - SL.bow) * i) / 32; v.set(SL.beam(z), SL.bottom(z), SL.deckY(z)); });
+    }
     u.uHullCut.value = o.hullCut != null ? o.hullCut : 1;
     if (o.invTankMat) u.uInvTankMat.value.copy(o.invTankMat);
     u.uLampA.value.copy(o.lampA);

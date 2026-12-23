@@ -2,11 +2,11 @@
 // bedroom, wet room, reading nook, entertainment room, storage, engine room), main deck (galley, dinette, saloon, indoor
 // helm, side decks, foredeck lounge, big aft patio) and the open-air bridge. Pieces that existed before are placed with place().
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y as Y0, UPPER_FLOOR_Y as Y1, ROOF_Y as Y2, LOW, CABIN, DECK, FLY, STAIR1, STAIR2, deckHalfX } from './dims.js?v=20261223204323';
-import { makeHerringboneCarpetTex, makePaintingTex } from './interior.js?v=20261223204323';
-import { buildWetRoom } from './wetroom.js?v=20261223204323';
-import { makeWaterMaterial } from './effects.js?v=20261223204323';
-import { makePanelRunner, buildDetails } from './details.js?v=20261223204323';
+import { LOWER_FLOOR_Y as Y0, UPPER_FLOOR_Y as Y1, ROOF_Y as Y2, LOW, CABIN, DECK, FLY, STAIR1, STAIR2, deckHalfX } from './dims.js?v=20261223223119';
+import { makeHerringboneCarpetTex, makePaintingTex } from './interior.js?v=20261223223119';
+import { buildWetRoom } from './wetroom.js?v=20261223223119';
+import { makeWaterMaterial } from './effects.js?v=20261223223119';
+import { makePanelRunner, buildDetails } from './details.js?v=20261223223119';
 
 const CEIL0 = 2.43;          // underside of the ceiling below deck
 const CEIL1 = Y2 - 0.19;     // underside of the cabin ceiling
@@ -655,6 +655,9 @@ export function buildLayout(I) {
     f(-FLY.halfX, FLY.halfX, FLY.z0, hatch.z0); f(-FLY.halfX, FLY.halfX, hatch.z1, FLY.z1); f(-FLY.halfX, hatch.x0, hatch.z0, hatch.z1); f(hatch.x1, FLY.halfX, hatch.z0, hatch.z1);
   }
   {
+    // Raised lip round the opening: the shut hatch sits on it, so no daylight shows under its edge
+    for (const x of [hatch.x0 - 0.004, hatch.x1 + 0.004]) box(0.008, 0.016, hatch.z1 - hatch.z0 + 0.016, X.walnut, x, Y2 + 0.008, (hatch.z0 + hatch.z1) / 2);
+    for (const z of [hatch.z0 - 0.004, hatch.z1 + 0.004]) box(hatch.x1 - hatch.x0, 0.016, 0.008, X.walnut, (hatch.x0 + hatch.x1) / 2, Y2 + 0.008, z);
     // Item 9: weatherproof hatch over the stairs. It starts closed and only the player opens it.
     const w = hatch.x1 - hatch.x0, d = hatch.z1 - hatch.z0, zc = (hatch.z0 + hatch.z1) / 2;
     const pv = new THREE.Group(); pv.position.set(hatch.x0, Y2 + 0.02, zc); pv.userData.noMerge = true;

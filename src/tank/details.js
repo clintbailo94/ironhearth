@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { LOWER_FLOOR_Y as Y0, UPPER_FLOOR_Y as Y1, LOW, CABIN, DECK, FLY, STAIR1, STAIR2 } from './dims.js?v=20261223204323';
-import { makePanelling, makeCladding } from '../graphics/surfaces.js?v=20261223204323';
+import { LOWER_FLOOR_Y as Y0, UPPER_FLOOR_Y as Y1, LOW, CABIN, DECK, FLY, STAIR1, STAIR2 } from './dims.js?v=20261223223119';
+import { makePanelling, makeCladding } from '../graphics/surfaces.js?v=20261223223119';
 
 // r30: the finishing touches. Panelled walls with a rail and cornice, switches and sockets, fireplace surround, engine-room
 // pipework, cladding on the outside of the cabin, and small things on shelves and tables.

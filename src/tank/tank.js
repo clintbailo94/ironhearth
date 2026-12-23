@@ -1,19 +1,21 @@
-import { isSloop, setVessel, BODY_SCALE_X, HULL, CABIN, DECK, FLY, ROOF_Y, UPPER_FLOOR_Y, STAIR1, STAIR2 } from './dims.js?v=20261223204323';
-import { SIDE_WINDOWS, FRONT_WINDOWS, FRONT_DOOR, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261223204323';
-import { makePlankTexture } from './interior-layout.js?v=20261223204323';
-import { buildSloop, animateSloop, sloopMats } from './sloop.js?v=20261223204323';
-import { SplashFX } from './splash.js?v=20261223204323';
+import { isSloop, isKetch, SL, setVessel, BODY_SCALE_X, HULL, CABIN, DECK, FLY, ROOF_Y, UPPER_FLOOR_Y, STAIR1, STAIR2 } from './dims.js?v=20261223223119';
+import { SIDE_WINDOWS, FRONT_WINDOWS, FRONT_DOOR, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261223223119';
+import { makePlankTexture } from './interior-layout.js?v=20261223223119';
+import { buildKetch } from './ketch.js?v=20261223223119';
+import { buildSloop, animateSloop, sloopMats } from './sloop.js?v=20261223223119';
+import { SplashFX } from './splash.js?v=20261223223119';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261223204323';
-import { separateCoplanar } from '../graphics/separate.js?v=20261223204323';
-import { SEA_LEVEL } from '../world/ocean.js?v=20261223204323';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261223223119';
+import { separateCoplanar } from '../graphics/separate.js?v=20261223223119';
+import { SEA_LEVEL } from '../world/ocean.js?v=20261223223119';
 
-export const BOAT_TYPES = ['catamaran', 'trawler', 'sloop'];
+export const BOAT_TYPES = ['catamaran', 'trawler', 'sloop', 'ketch'];
 export const BOAT_LABELS = {
   catamaran: '65ft Cruising Catamaran',
   trawler: '65ft Expedition Trawler Yacht',
   sloop: '10-Metre Classic Sailing Sloop',
+  ketch: '32ft Teak Ocean Ketch',
 };
 
 let _puffTex = null;
@@ -215,7 +217,7 @@ export class HouseTank {
     this.lowerHullGroup.userData.noMerge = true;
     vesselRoot.add(this.lowerHullGroup);
 
-    if (type === 'sloop') { this._buildSloop(vesselRoot); return; }
+    if (isSloop()) { this._buildSloop(vesselRoot); return; }
 
     const palettes = {
       catamaran: { hull: 0xf2f5f8, stripe: 0x16324f, anti: 0x1a2634, cabin: 0xf4f6f9, trim: 0x1f2833, wood: 0xc99c6b, rail: 0xdbe3ec },
@@ -494,7 +496,7 @@ export class HouseTank {
   _buildSloop(root) {
     this.solarWingL = this.solarWingR = this.beaconMesh = this.bridgedeckHoleCap = null;
     this.searchlightSpot = this.searchlightBeam = this.searchlightLens = null; this.searchlightOn = false;
-    this.hullMat = buildSloop(this, root);
+    this.hullMat = (isKetch() ? buildKetch : buildSloop)(this, root);
     try {
       separateCoplanar(root);
       root.traverse((o) => { const m = o.material; if (m && !m.polygonOffset) { m.polygonOffset = true; m.polygonOffsetFactor = 0.6; m.polygonOffsetUnits = 8; } });
@@ -532,7 +534,7 @@ export class HouseTank {
     if (this.smokeTimer > 0) return false;
     this.smokeTimer = 9.0;
     const base = new THREE.Vector3(0, 2.8, 8.2);
-    if (isSloop()) base.set(0, 2.2, 9.2);
+    if (isSloop()) base.set(0, 2.2, SL.stern + 0.3);
     this.group.localToWorld(base);
     for (const sp of this.smokeClouds) {
       sp.position.copy(base).add(new THREE.Vector3((Math.random() - 0.5) * 3.0, Math.random() * 1.1, (Math.random() - 0.5) * 2.2));
@@ -585,7 +587,7 @@ export class HouseTank {
     if (oc) {
       const S = this._oceanS || (this._oceanS = [{}, {}, {}, {}, {}]);
       const c0 = oc.sample(pos.x, pos.z, S[0]).y;
-      const fo = sl ? 5.4 : 7.4, af = sl ? 5.4 : 7.2, si = sl ? 1.25 : 3.3; // where the hull feels the waves
+      const fo = sl ? SL.fo : 7.4, af = sl ? SL.fo : 7.2, si = sl ? SL.si : 3.3; // where the hull feels the waves
       const pb = oc.sample(pos.x + forward.x * fo - right.x * si, pos.z + forward.z * fo - right.z * si, S[1]).y;
       const sbw = oc.sample(pos.x + forward.x * fo + right.x * si, pos.z + forward.z * fo + right.z * si, S[2]).y;
       const ps = oc.sample(pos.x - forward.x * af - right.x * si, pos.z - forward.z * af - right.z * si, S[3]).y;
@@ -635,7 +637,7 @@ export class HouseTank {
       for (const wx of wakeXs) {
         const sp = this.wakeParticles.find((w) => w.userData.life <= 0);
         if (!sp) break;
-        const p = new THREE.Vector3(wx + (Math.random() - 0.5) * (sl ? 0.9 : 1.6), FLOAT_DRAFT + 0.04, sl ? 6.4 : HULL.sternZ + 0.3);
+        const p = new THREE.Vector3(wx + (Math.random() - 0.5) * (sl ? 0.9 : 1.6), FLOAT_DRAFT + 0.04, isKetch() ? 4.7 : sl ? 6.4 : HULL.sternZ + 0.3);
         this.group.localToWorld(p);
         sp.position.copy(p);
         sp.userData.life = 1.3 + Math.random() * 0.7;

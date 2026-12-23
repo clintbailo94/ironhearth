@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { fbm2D } from './noise.js?v=20261223204323';
+import { fbm2D } from './noise.js?v=20261223223119';
 
 // Endless gently curving route progressing toward -Z as distance `s` (in metres) increases.
 // Tank drives along s += speed * dt.

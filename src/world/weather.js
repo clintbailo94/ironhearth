@@ -1,5 +1,24 @@
 import * as THREE from 'three';
 
+// Is this point (in the boat's own space) inside the boat? Used by everything that falls or blows, checked pixel by pixel.
+const HULL_GLSL = /* glsl */ `
+uniform vec4 uHull; uniform vec2 uHullZ; uniform vec3 uLowB; uniform vec2 uLowZ;
+uniform vec3 uProf[24]; uniform vec4 uSmall; uniform vec3 uSmallTop; uniform vec4 uSmallWell;
+bool inBoat(vec3 l) {
+  if (uHull.w < 0.5) return false;
+  float ax = abs(l.x);
+  if (uSmall.x > 0.5) {
+    if (l.z < uSmall.y || l.z > uSmall.z || l.y < 0.05 || l.y > uSmallTop.z) return false;
+    float f = (l.z - uSmall.y) / (uSmall.z - uSmall.y) * 23.0; int i = int(min(floor(f), 22.0));
+    vec3 q = mix(uProf[i], uProf[i + 1], f - float(i)); // half beam, deck height, half width of the cabin top
+    if (l.z > uSmallTop.x && l.z < uSmallTop.y && ax < q.z && l.y > 1.0) return true;
+    if (l.z > uSmallWell.x && l.z < uSmallWell.y && ax < uSmallWell.z && l.y > uSmallWell.w) return false; // the open cockpit
+    return ax < q.x && l.y < q.y;
+  }
+  return (ax < uHull.x && l.y > uHull.y && l.y < uHull.z && l.z > uHullZ.x && l.z < uHullZ.y) || (ax < uLowB.x && l.y > uLowB.y && l.y < uLowB.z && l.z > uLowZ.x && l.z < uLowZ.y);
+}
+`;
+
 export const WEATHER_PACE = 2; // Multiplier for dynamic cadence, warning lead, and extreme phase durations
 export const DEFAULT_TRANSITION_DURATION = 52; // Seconds to crossfade between dynamic weather states (45–60 s)
 export const MANUAL_TRANSITION_DURATION = 5; // Seconds to crossfade when picked manually in Weather panel
@@ -851,11 +870,7 @@ export class WeatherSystem {
         uniform float uSize;
         varying float vCamDist;
         uniform mat4 uHullInv;
-        uniform vec4 uHull;
-        uniform vec2 uHullZ;
-        uniform vec3 uLowB;
-        uniform vec2 uLowZ;
-        varying float vHullCull;
+        varying vec3 vHullL;
         void main() {
           vec3 halfB = vec3(uBox.x * 0.5, 0.0, uBox.z * 0.5);
           vec3 p = position + uOffset;
@@ -863,7 +878,7 @@ export class WeatherSystem {
           p.y = mod(p.y, uBox.y);
           p.z = mod(p.z + halfB.z, uBox.z) - halfB.z;
           vec3 lpH = (uHullInv * (modelMatrix * vec4(p, 1.0))).xyz;
-          vHullCull = (uHull.w > 0.5 && (((abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) || (abs(lpH.x) < uLowB.x && lpH.y > uLowB.y && lpH.y < uLowB.z && lpH.z > uLowZ.x && lpH.z < uLowZ.y)))) ? 1.0 : 0.0;
+          vHullL = lpH;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           vCamDist = length(mv.xyz);
           gl_PointSize = clamp(uSize * (320.0 / max(1.0, -mv.z)), 1.5, 22.0);
@@ -876,9 +891,10 @@ export class WeatherSystem {
         uniform float uOpacity;
         uniform float uInside;
         varying float vCamDist;
-        varying float vHullCull;
+        varying vec3 vHullL;
+        ${HULL_GLSL}
         void main() {
-          if (vHullCull > 0.001) discard;
+          if (inBoat(vHullL)) discard;
           float nearFade = mix(1.0, smoothstep(1.6, 3.2, vCamDist), uInside);
           if (nearFade < 0.01) discard;
           vec4 tex = texture2D(uMap, gl_PointCoord);
@@ -934,11 +950,7 @@ export class WeatherSystem {
         varying float vEnd;
         varying float vCamDist;
         uniform mat4 uHullInv;
-        uniform vec4 uHull;
-        uniform vec2 uHullZ;
-        uniform vec3 uLowB;
-        uniform vec2 uLowZ;
-        varying float vHullCull;
+        varying vec3 vHullL;
         void main() {
           vec3 p = position + uOffset;
           p.x = mod(p.x + 24.0, 48.0) - 24.0;
@@ -946,7 +958,7 @@ export class WeatherSystem {
           p.z = mod(p.z + 24.0, 48.0) - 24.0;
           p -= uTail * aEnd;
           vec3 lpH = (uHullInv * (modelMatrix * vec4(p, 1.0))).xyz;
-          vHullCull = (uHull.w > 0.5 && (((abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) || (abs(lpH.x) < uLowB.x && lpH.y > uLowB.y && lpH.y < uLowB.z && lpH.z > uLowZ.x && lpH.z < uLowZ.y)))) ? 1.0 : 0.0;
+          vHullL = lpH;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           vEnd = aEnd;
           vCamDist = length(mv.xyz);
@@ -959,9 +971,10 @@ export class WeatherSystem {
         uniform float uInside;
         varying float vEnd;
         varying float vCamDist;
-        varying float vHullCull;
+        varying vec3 vHullL;
+        ${HULL_GLSL}
         void main() {
-          if (vHullCull > 0.001) discard;
+          if (inBoat(vHullL)) discard;
           float nearFade = mix(1.0, smoothstep(1.7, 3.6, vCamDist), uInside);
           if (nearFade < 0.01) discard;
           float taper = 0.25 + 0.75 * sin(vEnd * 3.14159);
@@ -1080,18 +1093,14 @@ export class WeatherSystem {
         uniform vec3 uOffset;
         uniform float uTime;
         uniform mat4 uHullInv;
-        uniform vec4 uHull;
-        uniform vec2 uHullZ;
-        uniform vec3 uLowB;
-        uniform vec2 uLowZ;
-        varying float vHullCull;
+        varying vec3 vHullL;
         void main() {
           vec3 p = position + uOffset;
           p.x = mod(p.x + 30.0, 60.0) - 30.0;
           p.z = mod(p.z + 30.0, 60.0) - 30.0;
           p.y = position.y + sin(uTime * 3.0 + position.x * 1.7 + position.z) * 0.08;
           vec3 lpH = (uHullInv * (modelMatrix * vec4(p, 1.0))).xyz;
-          vHullCull = (uHull.w > 0.5 && (((abs(lpH.x) < uHull.x && lpH.y > uHull.y && lpH.y < uHull.z && lpH.z > uHullZ.x && lpH.z < uHullZ.y) || (abs(lpH.x) < uLowB.x && lpH.y > uLowB.y && lpH.y < uLowB.z && lpH.z > uLowZ.x && lpH.z < uLowZ.y)))) ? 1.0 : 0.0;
+          vHullL = lpH;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_PointSize = clamp(0.42 * (300.0 / max(1.0, -mv.z)), 1.5, 18.0);
           gl_Position = projectionMatrix * mv;
@@ -1101,9 +1110,10 @@ export class WeatherSystem {
         uniform sampler2D uMap;
         uniform vec3 uColor;
         uniform float uOpacity;
-        varying float vHullCull;
+        varying vec3 vHullL;
+        ${HULL_GLSL}
         void main() {
-          if (vHullCull > 0.001) discard;
+          if (inBoat(vHullL)) discard;
           vec4 tex = texture2D(uMap, gl_PointCoord);
           if (tex.a < 0.05) discard;
           gl_FragColor = vec4(uColor * tex.rgb, tex.a * uOpacity);
@@ -1517,6 +1527,7 @@ export class WeatherSystem {
     if (!this._hullU) {
       this._hullU = {
         uHullInv: { value: new THREE.Matrix4() },
+        uProf: { value: Array.from({ length: 24 }, () => new THREE.Vector3()) }, uSmall: { value: new THREE.Vector4() }, uSmallTop: { value: new THREE.Vector3() }, uSmallWell: { value: new THREE.Vector4() },
         uHull: { value: new THREE.Vector4(3.5, 2.4, 4.93, 0.0) }, // halfX, minY, maxY, enabled
         uHullZ: { value: new THREE.Vector2(-4.5, 5.7) },
         uLowB: { value: new THREE.Vector3(4.5, 0.1, 2.52) }, uLowZ: { value: new THREE.Vector2(-7.0, 7.2) }, // r31: below deck (half width, floor, ceiling)
@@ -1529,9 +1540,7 @@ export class WeatherSystem {
   _hullClipMaterial(mat) {
     const hu = this._hullUniforms();
     mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uHullInv = hu.uHullInv;
-      shader.uniforms.uHull = hu.uHull;
-      shader.uniforms.uHullZ = hu.uHullZ; shader.uniforms.uLowB = hu.uLowB; shader.uniforms.uLowZ = hu.uLowZ;
+      Object.assign(shader.uniforms, hu);
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vHullW;')
         .replace('#include <project_vertex>', `#include <project_vertex>
@@ -1541,22 +1550,32 @@ export class WeatherSystem {
           #endif
           vHullW = (modelMatrix * hullW).xyz;`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vHullW;\nuniform mat4 uHullInv;\nuniform vec4 uHull;\nuniform vec2 uHullZ;\nuniform vec3 uLowB;\nuniform vec2 uLowZ;')
+        .replace('#include <common>', `#include <common>\nvarying vec3 vHullW;\nuniform mat4 uHullInv;\n${HULL_GLSL}`)
         .replace('void main() {', `void main() {
-          if (uHull.w > 0.5) {
-            vec3 hl = (uHullInv * vec4(vHullW, 1.0)).xyz;
-            if (((abs(hl.x) < uHull.x && hl.y > uHull.y && hl.y < uHull.z && hl.z > uHullZ.x && hl.z < uHullZ.y) || (abs(hl.x) < uLowB.x && hl.y > uLowB.y && hl.y < uLowB.z && hl.z > uLowZ.x && hl.z < uLowZ.y))) discard;
-          }`);
+          if (inBoat((uHullInv * vec4(vHullW, 1.0)).xyz)) discard;`);
     };
-    mat.customProgramCacheKey = () => 'hullclip-r29';
+    mat.customProgramCacheKey = () => 'hullclip-r32';
     mat.needsUpdate = true;
+  }
+
+  /** r32: spray puffs and drops are cut out of the cabin pixel by pixel too (sprites and points). */
+  clipSpray(mat) {
+    const hu = this._hullUniforms();
+    mat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, hu);
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHullL;\nuniform mat4 uHullInv;')
+        .replace('#include <fog_vertex>', '#include <fog_vertex>\nvHullL = (uHullInv * inverse(viewMatrix) * mvPosition).xyz;');
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vHullL;\n${HULL_GLSL}`)
+        .replace('void main() {', 'void main() {\n if (inBoat(vHullL)) discard;');
+    };
+    mat.customProgramCacheKey = () => 'sprayclip-r32'; mat.needsUpdate = true;
   }
 
   // r29 (owner #4): every storm wall, cloud and dust sheet is cut out where the boat is, so none can sweep through a room
   _clipStormWalls() {
     this._stormClipped = true;
     for (const g of [this.rainSheetsGroup, this.hurricaneWallGroup, this.derechoGroup, this.haboobGroup, ...(this.tornadoFunnels || []).map((f) => f.group)]) {
-      if (g) g.traverse((o) => { if ((o.material?.isMeshBasicMaterial || o.material?.isMeshStandardMaterial) && o.material.customProgramCacheKey() !== 'hullclip-r29') this._hullClipMaterial(o.material); });
+      if (g) g.traverse((o) => { if ((o.material?.isMeshBasicMaterial || o.material?.isMeshStandardMaterial) && o.material.customProgramCacheKey() !== 'hullclip-r32') this._hullClipMaterial(o.material); });
     }
   }
 
@@ -1567,7 +1586,11 @@ export class WeatherSystem {
     u.uHull.value.x = halfX;
     if (this._smallHull !== small) {
       this._smallHull = small;
-      if (small) { u.uHull.value.y = 1.7; u.uHull.value.z = 2.44; u.uHullZ.value.set(-3.5, 2.2); u.uLowB.value.set(1.45, 0.05, 1.86); u.uLowZ.value.set(-6, 2.15); }
+      u.uSmall.value.x = small ? 1 : 0;
+      if (small) { // the real outline of the small boat, slice by slice
+        const { bow, stern, roof, well } = small; u.uSmall.value.set(1, bow, stern, 0); u.uSmallTop.value.set(roof.z0 - 0.03, roof.z1 + 0.03, roof.top + 0.01); u.uSmallWell.value.set(well.z0 + 0.03, well.z1, well.coam, well.floorY);
+        u.uProf.value.forEach((v, i) => { const z = bow + (stern - bow) * i / 23; v.set(small.beam(z), small.deckY(z), small.roofHalf(z)); });
+      }
       else { u.uHull.value.y = 2.4; u.uHull.value.z = 4.93; u.uHullZ.value.set(-4.5, 5.7); u.uLowB.value.set(4.5, 0.1, 2.52); u.uLowZ.value.set(-7, 7.2); }
     }
     u.uHull.value.w = 1.0;

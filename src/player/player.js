@@ -1,6 +1,6 @@
-import { buildAvatar, animateAvatar, PHASE_PER_METRE } from './avatar.js?v=20261223204323';
+import { buildAvatar, animateAvatar, PHASE_PER_METRE } from './avatar.js?v=20261223223119';
 import * as THREE from 'three';
-import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, ROOM_NAMES, boundsOverlap, deckHalfX, isIndoorSpot, roomAt, isSloop, floorYAt, ceilingAt, homeSpot, boardSpot, roomName, SL } from '../tank/dims.js?v=20261223204323';
+import { BODY_SCALE_X, HULL, CABIN, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, ROOM_NAMES, boundsOverlap, deckHalfX, isIndoorSpot, roomAt, isSloop, isKetch, floorYAt, ceilingAt, homeSpot, boardSpot, roomName, SL } from '../tank/dims.js?v=20261223223119';
 const floorY_ = (f) => (f === 2 ? ROOF_Y : f === 1 ? UPPER_FLOOR_Y : LOWER_FLOOR_Y);
 
 export const INSIDE_PLAYER_RADIUS = 0.22; // >= 2.75x camera.near (0.08) -> zero wall clipping on lower deck!
@@ -54,7 +54,19 @@ const SLOOP_SPOTS = [
   { id: 'foredeck',    floor: 1, x:  0.10, z: -5.50, lookYaw: 0,       action: 'look' },
   { id: 'mast',        floor: 1, x:  0.10, z: -3.95, lookYaw: PI,      action: 'look' },
 ].map((s) => ({ ...s, indoor: s.floor === 0 }));
-const spots_ = () => (isSloop() ? SLOOP_SPOTS : WANDER_SPOTS);
+// r32: the ketch
+const KETCH_SPOTS = [
+  { id: 'cabin_mid',   floor: 0, x:  0.24, z: -0.55, lookYaw: PI / 2,  action: 'look' },
+  { id: 'galley',      floor: 0, x:  0.18, z:  0.55, lookYaw: -PI / 2, action: 'look' },
+  { id: 'chart_table', floor: 0, x: -0.14, z:  0.58, lookYaw: PI * 0.7, action: 'look' },
+  { id: 'forepeak',    floor: 0, x:  0.10, z: -1.98, lookYaw: 0,       action: 'look' },
+  { id: 'cockpit',     floor: 1, x:  0.00, z:  2.90, lookYaw: 0,       action: 'look' },
+  { id: 'side_port',   floor: 1, x: -1.30, z:  0.20, lookYaw: PI / 2,  action: 'window' },
+  { id: 'side_stbd',   floor: 1, x:  1.30, z: -0.60, lookYaw: -PI / 2, action: 'window' },
+  { id: 'foredeck',    floor: 1, x:  0.45, z: -3.00, lookYaw: 0,       action: 'look' },
+  { id: 'quarter',     floor: 1, x:  1.15, z:  2.50, lookYaw: PI,      action: 'window' },
+].map((s) => ({ ...s, indoor: s.floor === 0 }));
+const spots_ = () => (isKetch() ? KETCH_SPOTS : isSloop() ? SLOOP_SPOTS : WANDER_SPOTS);
 
 export class PlayerController {
   constructor(camera, domElement, tank, interior, scene, route, sound) {
@@ -810,7 +822,7 @@ export class PlayerController {
       // Prevent swimming inside the boat's hull footprint
       const testLocal = this._tmpVec1.set(nextX, 1.5, nextZ);
       this.tank.group.worldToLocal(testLocal);
-      const hitsHull = Math.abs(testLocal.x) < (isSloop() ? SL.half(THREE.MathUtils.clamp(testLocal.z, -7.5, 7.6), 1.2) : HULL.halfX) + 0.4 && testLocal.z > HULL.bowZ - 0.6 && testLocal.z < HULL.sternZ + 0.35;
+      const hitsHull = Math.abs(testLocal.x) < (isSloop() ? SL.half(THREE.MathUtils.clamp(testLocal.z, isKetch() ? -4.2 : -7.5, isKetch() ? 4.2 : 7.6), 1.2) : HULL.halfX) + 0.4 && testLocal.z > HULL.bowZ - 0.6 && testLocal.z < HULL.sternZ + 0.35;
       if (!hitsHull) {
         this.worldPos.x = nextX;
         this.worldPos.z = nextZ;
@@ -1094,7 +1106,7 @@ export class PlayerController {
     });
     const pool = candidates.length ? candidates : all.filter((s) => (s.floor !== 2 || hatchOpen) && (this.pleasant || s.indoor));
     // Shuffle candidates and pick the first one with a valid collision-free path
-    const shuffled = [...pool].sort(() => Math.random() - 0.5);
+    const mix = (l) => [...l].sort(() => Math.random() - 0.5), shuffled = [...mix(pool), ...mix(all.filter((s) => !pool.includes(s) && s !== this.wander.spot && (s.floor !== 2 || hatchOpen) && (this.pleasant || s.indoor)))]; // nearer spots as a fallback, so nobody stands frozen
     for (const spot of shuffled) {
       const path = this._buildMultiFloorPath(spot);
       if (path && path.length > 0) {
@@ -1289,7 +1301,7 @@ export class PlayerController {
     }
 
     // Fallback to guaranteed free walkway spot on current floor
-    if (isSloop()) { if (this.floorLevel === 1) this.localPos.set(0, UPPER_FLOOR_Y, 3.2); else this.localPos.set(...homeSpot().pos); }
+    if (isSloop()) { if (this.floorLevel === 1) this.localPos.set(SL.wellSpot[0], UPPER_FLOOR_Y, SL.wellSpot[1]); else this.localPos.set(...homeSpot().pos); }
     else if (this.floorLevel === 2) this.localPos.set(-1.4, ROOF_Y, 0.2);
     else if (this.floorLevel === 1) this.localPos.set(...DEFAULT_SPAWN_LOCAL);
     else this.localPos.set(-0.45, LOWER_FLOOR_Y, 1.7);
@@ -1377,6 +1389,16 @@ export class PlayerController {
       sloopSettee:  P(0.9, -1.0, Y0 + 1.2, PI / 2, -0.1, 0.25, -1.0, 0),
       bedSit:       P(0.2, -4.85, 1.72, PI, -0.14, 0.15, -2.95, 0),
       bedLie:       P(0.22, -5.0, 1.24, PI, 0.12, 0.15, -2.95, 0),
+    });
+    if (isKetch()) Object.assign(poses, {
+      seat:         P(-0.6, 3.22, Y1 + 1.16, 0, -0.04, 0, 2.85, 1),
+      sloopCockpitP: P(-0.6, 2.85, Y1 + 1.08, -PI / 2, -0.03, 0, 2.85, 1),
+      sloopCockpitS: P(0.6, 2.95, Y1 + 1.08, PI / 2, -0.03, 0, 2.85, 1),
+      sloopFore:    P(0.42, -3.05, SL.deckY(-3.05) + 0.6, 0, 0.16, 0.45, -2.95, 1),
+      sloopTable:   P(-0.88, -0.35, Y0 + 1.2, -PI / 2, -0.12, 0.25, -0.35, 0),
+      sloopSettee:  P(0.9, -0.75, Y0 + 1.2, PI / 2, -0.1, 0.25, -0.75, 0),
+      bedSit:       P(0.2, -3.3, 1.74, PI, -0.14, 0.15, -2.0, 0),
+      bedLie:       P(0.22, -3.45, 1.26, PI, 0.12, 0.15, -2.0, 0),
     });
     const p = poses[kind];
     if (!p) return false;
@@ -1488,7 +1510,7 @@ export class PlayerController {
         bedLie2: 'Lying in Grand Suite  |  E: Sit up  |  Z: Sleep 4h  |  W A S D: Get up',
       };
       if (isSloop()) Object.assign(prompts, {
-        seat: 'At the wheel  |  Look at the throttle + E: Start / Stop  |  W A S D: Stand up',
+        seat: (isKetch() ? 'At the tiller' : 'At the wheel') + '  |  Look at the throttle + E: Start / Stop  |  W A S D: Stand up',
         sloopCockpitP: 'Relaxing in the cockpit  |  E or W A S D: Stand up', sloopCockpitS: 'Relaxing in the cockpit  |  E or W A S D: Stand up',
         sloopFore: 'Lying back under the sails  |  E or W A S D: Get up',
         sloopTable: 'Sitting at the saloon table  |  E or W A S D: Stand up', sloopSettee: 'Stretched out on the settee  |  E or W A S D: Stand up',

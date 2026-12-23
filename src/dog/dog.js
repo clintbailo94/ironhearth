@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { BODY_SCALE_X, HULL, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, boundsOverlap, isIndoorSpot, isSloop, floorYAt } from '../tank/dims.js?v=20261223204323';
-import { isPleasantWeather } from '../player/player.js?v=20261223204323';
+import { BODY_SCALE_X, HULL, DECK, FLY, LOW, LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, boundsOverlap, isIndoorSpot, isSloop, isKetch, SL, floorYAt } from '../tank/dims.js?v=20261223223119';
+import { isPleasantWeather } from '../player/player.js?v=20261223223119';
 
 // Rusty's favourite spots on each kind of boat: [x, z]; the sloop's cabin is one floor down
 const BIG_SPOTS = { home: [-0.9, 1.9], sleep: [-0.9, 1.9], window: [1.9, -1.6], doorway: [-1.6, -0.2], bedSide: [-3.0, -0.7], gotUp: [-2.6, -0.6], hide: [-2.9, -1.2], aboard: [0.3, 7.2] };
 const SLOOP_SPOTS = { home: [0.2, 0.2], sleep: [0.2, -0.75], window: [0.2, -1.4], doorway: [0.3, -1.6], bedSide: [0.2, -2.85], gotUp: [0.35, -2.75], hide: [0.35, -2.75], aboard: [0, 7.95] };
-const spot_ = (k) => (isSloop() ? SLOOP_SPOTS : BIG_SPOTS)[k];
+const KETCH_SPOTS = { home: [0.2, 0], sleep: [0.2, -0.45], window: [0.2, -1.0], doorway: [0.3, -1.15], bedSide: [0.2, -1.95], gotUp: [0.3, -1.95], hide: [0.3, -1.95], aboard: [0.45, 4.05] };
+const spot_ = (k) => (isKetch() ? KETCH_SPOTS : isSloop() ? SLOOP_SPOTS : BIG_SPOTS)[k];
 /** The floor Rusty's home is on. */
 const homeY = () => (isSloop() ? LOWER_FLOOR_Y : UPPER_FLOOR_Y);
 
@@ -325,7 +326,7 @@ export class DogCompanion {
         if (this._canStandAt(tx, tz, fy)) return [tx, tz];
       }
     }
-    if (isSloop()) return fy >= UPPER_FLOOR_Y - 0.3 ? [0, 3.3] : [0.2, 0.2];
+    if (isSloop()) return fy >= UPPER_FLOOR_Y - 0.3 ? [0, SL.wellSpot[1] + 0.1] : [0.2, SL.spawn[2] - 0.5];
     if (fy >= ROOF_Y - 0.3) return [-1.4, 0.2];
     if (fy >= UPPER_FLOOR_Y - 0.3) return [-0.8, 1.9];
     return [-0.45, 1.7];
@@ -610,7 +611,7 @@ export class DogCompanion {
       if (Math.abs(this.targetLocal.y - this.localPos.y) > 0.5) {
         const toOrFromRoof = this.targetLocal.y > UPPER_FLOOR_Y + 0.5 || this.localPos.y > UPPER_FLOOR_Y + 0.5;
         this.localPos.y = this.targetLocal.y;
-        const [sx, sz] = isSloop() ? this._findFreeSpot(this.localPos.y > 0.7 ? 0 : 0.2, this.localPos.y > 0.7 ? 3.1 : 0.3, this.localPos.y) : this._findFreeSpot(
+        const [sx, sz] = isSloop() ? this._findFreeSpot(this.localPos.y > 0.7 ? 0 : 0.2, this.localPos.y > 0.7 ? SL.wellSpot[1] - 0.1 : SL.spawn[2] - 0.42, this.localPos.y) : this._findFreeSpot(
           this.localPos.y > ROOF_Y - 0.3 ? -1.6 : this.localPos.y < UPPER_FLOOR_Y - 0.3 ? -0.45 : toOrFromRoof ? -1.9 : -0.3,
           this.localPos.y > ROOF_Y - 0.3 ? 2.6 : this.localPos.y < UPPER_FLOOR_Y - 0.3 ? 1.8 : toOrFromRoof ? 0.8 : -1.6,
           this.localPos.y

@@ -1,19 +1,22 @@
 // r31: the sloop's provisions. Tins, jars, bottles, sacks and crates packed in like a boat stocked for a long passage.
 // Everything shares two painted pictures (labels and plain colours), so hundreds of items join into a few meshes.
 import * as THREE from 'three';
-import { SL } from './dims.js?v=20261223204323';
-import { kit, sheet, sloopMats, roofY } from './sloop.js?v=20261223204323';
+import { SL } from './dims.js?v=20261223223119';
+import { kit, sheet, sloopMats, roofY } from './sloop.js?v=20261223223119';
 
 const LABELS = [ // name, small print, background, ink
   ['BEANS', 'in tomato sauce', '#1f7f86', '#fff3d6'], ['TOMATOES', 'chopped', '#c23a2a', '#fff3d6'], ['SOUP', 'vegetable', '#e4a632', '#4a2412'], ['PEACHES', 'in juice', '#f0b56a', '#7a2c14'],
   ['SARDINES', 'in olive oil', '#24517f', '#f3e3b0'], ['CORN', 'sweet', '#3f8f4a', '#ffe98a'], ['STEW', 'beef & carrot', '#7c2f24', '#f6dfae'], ['PEAS', 'garden', '#8dbb5a', '#1f3d1c'],
   ['RICE', 'long grain 5 kg', '#efe6d0', '#8a2c20'], ['FLOUR', 'strong white', '#f4eee0', '#27507a'], ['PASTA', 'penne', '#27507a', '#ffd98a'], ['OATS', 'rolled', '#e9d3a2', '#6a3a1c'],
   ['TEA', 'breakfast', '#7d2230', '#f3dca2'], ['COFFEE', 'ground', '#3a2418', '#e9c58c'], ['BISCUITS', "ship's", '#d9b878', '#5a2a18'], ['DOG FOOD', "Rusty's", '#d9632c', '#fff3d6'],
+  ['CORNED BEEF', 'prime', '#a8261f', '#f6e3a8'], ['MILK', 'condensed', '#f2ead2', '#24517f'], ['PORRIDGE', 'Scotch oats', '#2f5d50', '#f3e3b0'], ['ONIONS', 'pickled', '#6d7a2c', '#fff3d6'],
+  ['BEER', 'pale ale', '#d8a227', '#4a1c12'], ['WHISKY', 'blended', '#2a1c14', '#e9c26a'], ['BEEF CUBES', 'for stock', '#c8451f', '#ffe9b0'], ['PRUNES', 'in syrup', '#3f2a4a', '#f0d9b0'],
 ];
+const ROWS = LABELS.length / 2;
 let art = null;
 function materials() {
   if (art) return art;
-  const c = document.createElement('canvas'); c.width = 1024; c.height = 2048; const g = c.getContext('2d'); // 2 columns x 8 rows of labels
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 256 * ROWS; const g = c.getContext('2d'); // 2 columns of labels
   LABELS.forEach(([n, sub, bg, ink], i) => {
     const x = (i % 2) * 512, y = Math.floor(i / 2) * 256; g.fillStyle = bg; g.fillRect(x, y, 512, 256); g.fillStyle = ink; g.fillRect(x, y + 16, 512, 7); g.fillRect(x, y + 233, 512, 7);
     g.textAlign = 'center'; for (const d of [128, 384]) { let px = 58; g.font = `bold ${px}px Georgia, serif`; while (g.measureText(n).width > 225) g.font = `bold ${px -= 3}px Georgia, serif`; g.fillText(n, x + d, y + 122); g.font = 'italic 27px Georgia, serif'; g.fillText(sub, x + d, y + 168); g.beginPath(); g.arc(x + d, y + 52, 11, 0, 7); g.fill(); }
@@ -26,14 +29,15 @@ function materials() {
   return art;
 }
 const COLOURS = [['apple', '#b8261f'], ['green', '#7fae3a'], ['orange', '#e98a22'], ['lemon', '#f0cf3c'], ['potato', '#b58b58'], ['onion', '#b8692c'], ['cabbage', '#8fb869'], ['leek', '#4f8a3c'], ['carrot', '#e06c1c'], ['garlic', '#efe7d6'], ['crust', '#b97a3a'], ['cheese', '#e9bf55'],
-  ['rind', '#a82a22'], ['salami', '#7a2a22'], ['ham', '#a5533a'], ['egg', '#dcae82'], ['banana', '#eecb3e'], ['pumpkin', '#d9762a'], ['melon', '#3f7a3c'], ['wine', '#24381f'], ['claret', '#3a1118'], ['oil', '#b79a26'], ['jam', '#7c1626'], ['honey', '#cf8a1e'], ['pickle', '#7d8f3a'], ['olive', '#4b4a24'], ['chilli', '#c4311c'], ['cream', '#f2ead8'], ['blue', '#2c5f8f'], ['hessian', '#c0a377'], ['dark', '#3c2a1a'], ['white', '#f7f5ef']].map((k) => k);
+  ['rind', '#a82a22'], ['salami', '#7a2a22'], ['ham', '#a5533a'], ['egg', '#dcae82'], ['banana', '#eecb3e'], ['pumpkin', '#d9762a'], ['melon', '#3f7a3c'], ['wine', '#24381f'], ['claret', '#3a1118'], ['oil', '#b79a26'], ['jam', '#7c1626'], ['honey', '#cf8a1e'], ['pickle', '#7d8f3a'], ['olive', '#4b4a24'], ['chilli', '#c4311c'], ['cream', '#f2ead8'], ['blue', '#2c5f8f'], ['hessian', '#c0a377'], ['dark', '#3c2a1a'], ['white', '#f7f5ef'], ['whisky', '#a8641a'], ['beer', '#6a3a14'], ['silver', '#b9bfc4'], ['yellow', '#e6b81e'], ['sky', '#6fa3c8']].map((k) => k);
 const idx = Object.fromEntries(COLOURS.map((k, i) => [k[0], i]));
 
-export function buildSloopStores(I, { side, solid, act, F, FF }) {
+/** The makers of tins, jars, sacks and crates, for either small boat. */
+export function goods(I, side) {
   const X = sloopMats(), A = materials(), root = I.group, { add, box, rod, tube, ring } = kit(root), dy = SL.deckY;
   let seed = 7; const rnd = (a = 0, b = 1) => { seed = (seed * 16807) % 2147483647; return a + (b - a) * (seed / 2147483647); };
   const paint = (geo, name) => { const i = idx[name], u = ((i % 8) + 0.5) / 8, v = 1 - (Math.floor(i / 8) + 0.5) / 8, uv = geo.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, u, v); return geo; };
-  const label = (geo, i, half = false) => { const uv = geo.attributes.uv, cx = (i % 2) / 2, cy = 1 - (Math.floor(i / 2) + 1) / 8; for (let k = 0; k < uv.count; k++) uv.setXY(k, cx + uv.getX(k) * (half ? 0.25 : 0.5), cy + uv.getY(k) / 8); return geo; };
+  const label = (geo, i, half = false) => { const uv = geo.attributes.uv, cx = (i % 2) / 2, cy = 1 - (Math.floor(i / 2) + 1) / ROWS; for (let k = 0; k < uv.count; k++) uv.setXY(k, cx + uv.getX(k) * (half ? 0.25 : 0.5), cy + uv.getY(k) / ROWS); return geo; };
   const put = (geo, m, x, y, z, rx = 0, ry = 0, rz = 0) => { geo.type = 'BufferGeometry'; const q = add(geo, m); q.position.set(x, y, z); q.rotation.set(rx, ry, rz); return q; };
   const ball = (r, col, x, y, z, sx = 1, sy = 1, sz = 1, m = A.dull) => { const q = put(paint(new THREE.SphereGeometry(r, 14, 10), col), m, x, y, z, rnd(0, 0.5), rnd(0, 6), 0); q.scale.set(sx, sy, sz); return q; };
   const turned = (prof, col, x, y, z, m = A.shiny, seg = 18) => put(paint(new THREE.LatheGeometry(prof.map((p) => new THREE.Vector2(...p)), seg), col), m, x, y, z, 0, rnd(0, 6), 0);
@@ -76,6 +80,11 @@ export function buildSloopStores(I, { side, solid, act, F, FF }) {
   };
   const row = (at, y, z0, z1, step, fn) => { for (let z = z0, i = 0; z <= z1 + 0.001; z += step, i++) fn(at(z), y, z, i); };
 
+  return { tin, packet, jar, bottle, loaf, sack, crate, heap, bottles, tins, basket, strung, sausage, net, shelf, row, ball, put, paint, label, turned, rnd, A };
+}
+
+export function buildSloopStores(I, { side, solid, act, F, FF }) {
+  const { tin, packet, jar, bottle, loaf, sack, crate, heap, bottles, tins, basket, strung, sausage, net, shelf, row, ball, put, paint, label, turned, rnd, A } = goods(I, side), X = sloopMats(), root = I.group, { add, box, rod, tube, ring } = kit(root), dy = SL.deckY;
   // ---- above the galley: two rows of tins, then jars and packets
   { const y = 1.62, at = shelf(1, 0.2, 2.06, y, 0.17); row((z) => at(z, 0.28), y, 0.25, 1.0, 0.078, (x, yy, z, i) => { tin([0, 1, 2, 5, 6, 3, 7][i % 7], x, yy, z); if (i % 5 !== 4) tin([1, 6, 0, 7, 2][i % 5], x, yy + 0.101, z); });
     row((z) => at(z, 0.4), y, 1.09, 1.5, 0.08, (x, yy, z, i) => jar(['jam', 'honey', 'pickle', 'olive', 'chilli', 'honey'][i % 6], x, yy, z, 0.036, 0.12)); row((z) => at(z, 0.45), y, 1.6, 2.0, 0.125, (x, yy, z, i) => packet([10, 11, 13, 12][i % 4], x, yy, z)); }

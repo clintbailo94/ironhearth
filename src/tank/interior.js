@@ -1,14 +1,15 @@
-import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, roomAt, isIndoorSpot, isSloop } from './dims.js?v=20261223204323';
-import { buildSloopLayout } from './sloop-interior.js?v=20261223204323';
+import { LOWER_FLOOR_Y, UPPER_FLOOR_Y, ROOF_Y, STAIRCASES, roomAt, isIndoorSpot, isSloop, isKetch } from './dims.js?v=20261223223119';
+import { buildSloopLayout } from './sloop-interior.js?v=20261223223119';
+import { buildKetchLayout } from './ketch-interior.js?v=20261223223119';
 import * as THREE from 'three';
-import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261223204323';
-import { separateCoplanar } from '../graphics/separate.js?v=20261223204323';
-import { makePuffSprite } from './tank.js?v=20261223204323';
-import { buildLayout } from './interior-layout.js?v=20261223204323';
-import { makeVeneer, makeCeilingBoards, finishParts } from '../graphics/surfaces.js?v=20261223204323';
-import { Mirrors } from '../graphics/mirrors.js?v=20261223204323';
-import { makeFire } from './effects.js?v=20261223204323';
-import { BATH } from './wetroom.js?v=20261223204323';
+import { mergeStaticMeshes } from '../graphics/mergeStatic.js?v=20261223223119';
+import { separateCoplanar } from '../graphics/separate.js?v=20261223223119';
+import { makePuffSprite } from './tank.js?v=20261223223119';
+import { buildLayout } from './interior-layout.js?v=20261223223119';
+import { makeVeneer, makeCeilingBoards, finishParts } from '../graphics/surfaces.js?v=20261223223119';
+import { Mirrors } from '../graphics/mirrors.js?v=20261223223119';
+import { makeFire } from './effects.js?v=20261223223119';
+import { BATH } from './wetroom.js?v=20261223223119';
 
 // Which rooms are joined, and by which door (no door = always open)
 const ROOM_LINKS = [
@@ -338,7 +339,7 @@ export class TankInterior {
     this.mapTex.colorSpace = THREE.SRGBColorSpace;
     this._drawSeaChart(0, 0);
 
-    if (isSloop()) buildSloopLayout(this); else buildLayout(this);
+    if (isKetch()) buildKetchLayout(this); else if (isSloop()) buildSloopLayout(this); else buildLayout(this);
     this._initLightPool();
     this._mergeStaticInterior();
   }
@@ -459,9 +460,10 @@ export class TankInterior {
 
     // r30: a proper joinery door: frame, two sunk panels with a bead round them, hinges and lever handles on both sides
     const wood = this._mats.darkTeak, pale = this._mats.doorPanel, part = (w, h, d, m, x, y, z = 0) => { const q = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); q.position.set(x, y, z); q.receiveShadow = true; pivot.add(q); return q; };
-    const st = 0.1, rails = [[0.11, 0.2], [height * 0.44, 0.13], [height - 0.065, 0.13]], iw = width - st * 2;
+    const st = 0.1, rails = [[0.1025, 0.215], [height * 0.44, 0.13], [height - 0.065, 0.13]], iw = width - st * 2;
     for (const x of [st / 2, width - st / 2]) part(st, height, 0.046, wood, x, height / 2);
     for (const [y, h] of rails) part(iw + 0.004, h, 0.044, wood, width / 2, y);
+    part(width - 0.004, 0.02, 0.036, wood, width / 2, height + 0.004); // closes the hairline under the head of the frame
     for (let i = 0; i < 2; i++) {
       const y0 = rails[i][0] + rails[i][1] / 2, y1 = rails[i + 1][0] - rails[i + 1][1] / 2, h = y1 - y0, y = (y0 + y1) / 2;
       part(iw, h, 0.014, pale, width / 2, y); part(iw - 0.11, h - 0.11, 0.026, pale, width / 2, y);

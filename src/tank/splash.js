@@ -3,8 +3,8 @@
 //  2. spray thrown up when a wave meets the bow or the side, which breaks on the cabin,
 //  3. a sheet of foamy water sliding down the glass on the side that was just hit.
 import * as THREE from 'three';
-import { CABIN, HULL, LOW, ROOF_Y, SL, UPPER_FLOOR_Y, isSloop } from './dims.js?v=20261223204323';
-import { SIDE_WINDOWS, FRONT_WINDOWS, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261223204323';
+import { CABIN, HULL, LOW, ROOF_Y, SL, UPPER_FLOOR_Y, isSloop } from './dims.js?v=20261223223119';
+import { SIDE_WINDOWS, FRONT_WINDOWS, SUITE_WINDOWS, PORTHOLES, PORTHOLE_Y, WIN_Y, WIN_H } from './interior-layout.js?v=20261223223119';
 
 const VERT = `varying vec2 vUv; varying vec3 vN; attribute vec4 aInfo; varying vec4 vInfo;
 #include <common>
@@ -76,7 +76,7 @@ export class SplashFX {
       }
       idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
     };
-    if (isSloop()) { for (const s of [0, 1]) for (const [z, hw] of SL.ports) quad((s ? 1 : -1) * (SL.roofHalf(z) + 0.018), SL.portY, z, hw * 2, 0.21, s, 'round'); }
+    if (isSloop()) { for (const s of [0, 1]) for (const [z, hw, hh = 0.105] of SL.ports) quad((s ? 1 : -1) * (SL.roofHalf(z) + 0.018), SL.portY, z, hw * 2, hh * 2, s, 'round'); }
     else {
     const X = CABIN.halfX + 0.105, Z = CABIN.z0 - 0.105, wx = CABIN.halfX + 0.092;
     for (const s of [0, 1]) {
@@ -118,7 +118,7 @@ export class SplashFX {
     for (let i = 0; i < n; i++) {
       const k = this.head; this.head = (this.head + 1) % DROPS; const j = k * 3, up = (3.6 + R() * 3.6) * (0.62 + strength * 0.72) * (small < 1 ? 0.72 : 1);
       if (side === 2) {
-        const x = (R() - 0.5) * bowW; this.p[j] = x; this.p[j + 1] = wl + R() * 0.5; this.p[j + 2] = HULL.bowZ + (small < 1 ? 3.2 : 0.9) + Math.abs(x) * (small < 1 ? 1.9 : 0.55) - R() * 0.5;
+        const x = (R() - 0.5) * bowW; this.p[j] = x; this.p[j + 1] = wl + R() * 0.5; this.p[j + 2] = HULL.bowZ + (small < 1 ? SL.spray : 0.9) + Math.abs(x) * (small < 1 ? 1.9 : 0.55) - R() * 0.5;
         this.v[j] = x * (small < 1 ? 1.1 : 0.18) + (R() - 0.5) * 1.6; this.v[j + 1] = up; this.v[j + 2] = 1.2 + R() * 4.6 * strength;
       } else {
         this.p[j] = sg * (HULL.halfX + 0.12 + R() * 0.3); this.p[j + 1] = wl + R() * 0.4; this.p[j + 2] = cz + (R() - 0.5) * (2.5 + 3 * strength);
@@ -129,7 +129,7 @@ export class SplashFX {
     let m = Math.round(4 + strength * 7);
     for (const s of this.mist) {
       if (m <= 0) break; if (s.userData.life > 0) continue; m--;
-      if (side === 2) s.position.set((R() - 0.5) * bowW * 0.85, (small < 1 ? 1.3 : 1.9) + R(), HULL.bowZ + (small < 1 ? 3 : 1.8) + R() * 1.6); else s.position.set(sg * (HULL.halfX + 0.4), 1.9 + R(), cz + (R() - 0.5) * 4);
+      if (side === 2) s.position.set((R() - 0.5) * bowW * 0.85, (small < 1 ? 1.3 : 1.9) + R(), HULL.bowZ + (small < 1 ? SL.spray - 0.2 : 1.8) + R() * 1.6); else s.position.set(sg * (HULL.halfX + 0.4), 1.9 + R(), cz + (R() - 0.5) * 4);
       s.userData.v.set(side === 2 ? (R() - 0.5) : sg * 0.3, 1.3 + R() * 1.7 * strength, 0.7 + R()); s.userData.life = s.userData.max = 1.0 + R() * 0.7; s.scale.setScalar((0.8 + R()) * (small < 1 ? 0.6 : 1)); s.visible = true;
     }
     // The spray reaches the glass a moment later

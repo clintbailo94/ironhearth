@@ -2,16 +2,17 @@
 // It is small on purpose: varnished mahogany, cream boards, brass lamps. Shapes follow the hull curves in dims.js.
 // Sides: s = -1 port, +1 starboard. The bow is at -z. The cabin floor is at 0.08 m, the forward cabin floor one step up at 0.30 m.
 import * as THREE from 'three';
-import { SL } from './dims.js?v=20261223204323';
-import { sheet, kit, sloopMats, roofY, ROOF_EDGE, MAST_Z } from './sloop.js?v=20261223204323';
-import { buildSloopStores } from './sloop-stores.js?v=20261223204323';
-import { makePlankTexture } from './interior-layout.js?v=20261223204323';
+import { SL } from './dims.js?v=20261223223119';
+import { sheet, kit, sloopMats, roofY, ROOF_EDGE, MAST_Z } from './sloop.js?v=20261223223119';
+import { buildSloopStores } from './sloop-stores.js?v=20261223223119';
+import { makePlankTexture } from './interior-layout.js?v=20261223223119';
 
 const mix = (a, b, t) => a + (b - a) * t;
 const cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; };
 const texOf = (c) => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
 
-export function buildSloopLayout(I) {
+/** Everything needed to fit out a small boat's cabin: colours, colliders and joinery that follows the curve of the hull. */
+export function cabinKit(I) {
   const M = I._mats, X = sloopMats(), root = I.group, { add, box, cyl, ball, rod, tube, ring } = kit(root);
   const std = (o) => new THREE.MeshStandardMaterial(o);
   const F = 0.08, FF = SL.foreY, W = SL.well, dy = SL.deckY, H = SL.half;
@@ -63,38 +64,7 @@ export function buildSloopLayout(I) {
   };
   const fiddle = (s, x, y, z0, z1, h = 0.05) => { box(0.014, 0.012, z1 - z0, X.mahogany, s * x, y + h, (z0 + z1) / 2); const n = Math.round((z1 - z0) / 0.07); for (let i = 0; i <= n; i++) cyl(0.004, 0.005, h, X.bronze, s * x, y + h / 2, mix(z0 + 0.01, z1 - 0.01, i / n), 8); };
 
-  // ================================================================== shell: linings, floors, bulkheads, ceiling
-  const zb = 2.13; // aft bulkhead
-  { // anchor-locker bulkhead closing off the point of the bow, with a small louvred door and ring
-    const z = -5.62, pts = []; for (let i = 0; i <= 14; i++) { const y = mix(Math.max(FF - 0.05, SL.bottom(z) + 0.03), dy(z) - 0.06, i / 14); pts.push(new THREE.Vector2(side(z, y, 0.045), y)); } const all = [...pts, ...pts.slice().reverse().map((p) => new THREE.Vector2(-p.x, p.y))];
-    const q = add(new THREE.ShapeGeometry(new THREE.Shape(all)), X.mahogany), uv = q.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) / 1.4, uv.getX(i) / 1.4); q.position.z = z;
-    for (const x of [-0.17, 0.17]) box(0.04, 0.5, 0.02, X.mahoganyDark, x, 1.42, z + 0.012); for (const y of [1.18, 1.66]) box(0.38, 0.04, 0.02, X.mahoganyDark, 0, y, z + 0.012); for (let i = 0; i < 11; i++) box(0.3, 0.034, 0.012, X.mahogany, 0, 1.225 + i * 0.04, z + 0.012).rotation.x = 0.5; ring(0.018, 0.004, X.bronze, 0.17, 1.42, z + 0.028);
-  }
-  { const z = SL.roof.z0 + 0.03, hx = SL.roofHalf(z) - 0.03; add(sheet(12, 1, (u, v) => { const x = mix(-hx, hx, u); return [x, mix(dy(z) - 0.09, roofY(x, z) - 0.05, v), z, x / 1.4, v * 0.2]; }), X.mahogany); } // inside of the cabin front
-  for (const s of [-1, 1]) {
-    add(sheet(60, 18, (u, v) => { const z = mix(-6.0, zb, u), y = mix(Math.max(F - 0.02, SL.bottom(z) + 0.03), dy(z) - 0.07, v); return [s * side(z, y, 0.045), y, z, z, y]; }, s < 0), C.cream);
-    for (const y of [1.0, 1.42]) tube(Array.from({ length: 26 }, (_, i) => { const z = mix(-2.05, zb - 0.02, i / 25); return [s * side(z, y, 0.052), y, z]; }), 0.013, X.mahogany, 60); // rubbing battens
-    for (let i = 0; i < 9; i++) { // forward cabin: oak and steel ribs in turn, as on the real boats
-      const z = -5.55 + i * 0.4, y0 = Math.max(FF, SL.bottom(z) + 0.05); if (i > 7) break;
-      tube(Array.from({ length: 12 }, (_, k) => { const y = mix(y0, dy(z) - 0.08, k / 11); return [s * side(z, y, 0.062), y, z]; }), i % 2 ? 0.012 : 0.02, i % 2 ? X.iron : X.oak, 26);
-    }
-    const under = (z0, z1, inner) => add(sheet(24, 2, (u, v) => { const z = mix(z0, z1, u), a = inner(z), b = side(z, dy(z) - 0.07, 0.04); return [s * mix(a, Math.max(a + 0.01, b), v), dy(z) - 0.075, z, z, v * (b - a)]; }, s < 0), C.cream);
-    under(SL.roof.z0 - 0.02, zb, (z) => SL.roofHalf(z) - 0.05); under(-6.0, SL.roof.z0 + 0.05, () => 0); // under the side decks and foredeck
-    const lid = (z0, z1, inner) => add(sheet(14, 5, (u, v) => { const z = mix(z0, z1, u), x = mix(inner, SL.roofHalf(z) - 0.04, v); return [s * x, roofY(x, z) - 0.055, z, z, x]; }, s < 0), C.cream);
-    lid(SL.roof.z0, SL.sky.z0, 0); lid(SL.sky.z0, SL.sky.z1, SL.sky.hx); lid(SL.sky.z1, SL.hatch.z0, 0); lid(SL.hatch.z0, zb + 0.05, SL.hatch.hx);
-    add(sheet(30, 1, (u, v) => { const z = mix(SL.roof.z0, zb, u); return [s * (SL.roofHalf(z) - 0.045), dy(z) - 0.1 + v * 0.2, z, z / 1.4, v * 0.14]; }, s < 0), X.mahogany); // board behind the moulding
-    tube(Array.from({ length: 14 }, (_, i) => { const z = mix(SL.roof.z0, zb, i / 13); return [s * (SL.roofHalf(z) - 0.055), dy(z) - 0.085, z]; }), 0.017, X.mahogany, 40); // moulding under the coamings
-    box(0.02, 0.09, zb - SL.hatch.z0, X.mahogany, s * SL.hatch.hx, ROOF_EDGE - 0.01, (zb + SL.hatch.z0) / 2); box(0.02, 0.1, SL.sky.z1 - SL.sky.z0, X.mahogany, s * SL.sky.hx, ROOF_EDGE + 0.02, (SL.sky.z0 + SL.sky.z1) / 2);
-    box(SL.sky.hx * 2, 0.1, 0.02, X.mahogany, 0, ROOF_EDGE + 0.02, s > 0 ? SL.sky.z1 : SL.sky.z0);
-  }
-  box(SL.hatch.hx * 2 + 0.02, 0.09, 0.02, X.mahogany, 0, ROOF_EDGE - 0.01, SL.hatch.z0);
-  for (const z of [-3.1, -2.6, -1.62, -1.06, -0.14, 0.4, 0.94]) { // laminated oak deckbeams
-    const hx = SL.roofHalf(z) - 0.05; add(sheet(12, 4, (u, v) => { const x = mix(-hx, hx, u), y = roofY(x, z) - 0.058, k = [[-0.024, 0], [-0.024, -0.052], [0.024, -0.052], [0.024, 0], [-0.024, 0]][Math.round(v * 4)]; return [x, y + k[1], z + k[0], x / 1.4, v * 0.15]; }), X.oak);
-  }
   const floor = (z0, z1, y) => add(sheet(24, 2, (u, v) => { const z = mix(z0, z1, u), hx = side(z, y, 0.03); return [mix(-hx, hx, v), y, z, mix(-hx, hx, v) / 1.1, z / 2]; }, false), C.sole);
-  floor(SL.foreStep, 2.24, F); floor(-3.62, SL.foreStep, FF); box(0.95, FF - F, 0.03, X.mahogany, 0.1, (F + FF) / 2, SL.foreStep + 0.005); rod([-0.35, FF - 0.004, SL.foreStep + 0.014], [0.76, FF - 0.004, SL.foreStep + 0.014], 0.011, X.bronze);
-  for (const z of [-0.95, 0.62]) { box(0.36, 0.004, 0.36, X.mahoganyDark, 0.22, F + 0.002, z); ring(0.024, 0.005, X.bronze, 0.22, F + 0.005, z + 0.13, Math.PI / 2); } // floor hatches
-
   // A wall across the boat in the exact shape of the hull, with openings
   const across = (z, t, mat, holes, x0 = -9, x1 = 9) => {
     const y0 = F - 0.01, R = SL.roofHalf(z) - 0.05, ps = []; for (let i = 0; i <= 10; i++) { const y = mix(y0, dy(z) - 0.08, i / 10); ps.push([side(z, y, 0.04), y]); } ps.push([R, dy(z) - 0.08]); for (let i = 0; i <= 8; i++) { const x = R * (1 - i / 8); ps.push([x, roofY(x, z) - 0.056]); }
@@ -105,12 +75,84 @@ export function buildSloopLayout(I) {
   };
   const arch = (x0, x1, y0, y1) => { const r = 0.12, o = [[x0, y0], [x1, y0]]; for (let i = 0; i <= 5; i++) { const a = i / 5 * Math.PI / 2; o.push([x1 - r + Math.cos(a) * r, y1 - r + Math.sin(a) * r]); } for (let i = 0; i <= 5; i++) { const a = Math.PI / 2 + i / 5 * Math.PI / 2; o.push([x0 + r + Math.cos(a) * r, y1 - r + Math.sin(a) * r]); } return o; };
   const trim = (pts, z, r = 0.014) => { const p = pts.slice(1); p.push(pts[0]); for (let i = 0; i < p.length - 1; i++) rod([p[i][0], p[i][1], z], [p[i + 1][0], p[i + 1][1], z], r, X.mahoganyDark, root, 8); };
-  const bz = SL.bulk - 0.04, gate = arch(0.12, 0.74, F + 0.004, 2.12); // the lower corner follows the hull
+  // The steps, the engine under them and the hatch are the same on both boats; everything hangs from the after end of the cabin top.
+  const companion = () => {
+  const o = SL.roof.z1 - 2.2, zb = SL.roof.z1 - 0.07;
+  // ================================================================== companion steps with the engine under them
+  {
+    const n = 5, run = 1.12, rise = 1.2 / n; // treads
+    for (let i = 0; i < n; i++) { const y = F + rise * (i + 1) - 0.02, z = o + 1.1 + run * (i + 0.5) / n; box(0.62, 0.035, run / n + 0.05, X.oak, 0, y, z); for (let k = 0; k < 3; k++) box(0.56, 0.004, 0.012, M.darkMetal, 0, y + 0.019, z - 0.05 + k * 0.05); if (i > 1) box(0.6, rise - 0.03, 0.014, X.mahogany, 0, y - rise / 2, z - run / n / 2 + 0.02); }
+    const slope = Math.atan2(1.2, run); for (const s of [-1, 1]) { const q = box(0.035, 0.15, Math.hypot(run, 1.2) + 0.05, X.mahogany, s * 0.327, F + 0.6 - 0.05, o + 1.66); q.rotation.x = -slope; rod([s * 0.325, 1.02, o + 1.12], [s * 0.325, 1.86, o + 1.95], 0.014, X.bronze, root, 10); rod([s * 0.325, 1.02, o + 1.12], [s * 0.325, 0.2, o + 1.12], 0.012, X.bronze, root, 10); rod([s * 0.325, 1.86, o + 1.95], [s * 0.325, 1.3, o + 2.08], 0.012, X.bronze, root, 10); }
+    solid(0.345, 0.46, F, 1.3, o + 1.12, zb); solid(-0.46, -0.345, F, 1.3, o + 1.12, zb);
+    box(0.36, 0.26, 0.48, C.engine, 0, 0.32, o + 1.88); box(0.2, 0.1, 0.4, C.engine, 0, 0.49, o + 1.88); for (let i = 0; i < 3; i++) cyl(0.028, 0.028, 0.05, C.black, 0, 0.56, o + 1.74 + i * 0.13); rod([0.17, 0.42, o + 1.7], [0.17, 0.42, o + 2.08], 0.022, X.steel); box(0.42, 0.05, 0.05, C.black, 0, 0.16, o + 1.72);
+    const pulley = new THREE.Group(); pulley.position.set(0, 0.32, o + 1.625); pulley.userData.noMerge = true; root.add(pulley); cyl(0.09, 0.09, 0.025, X.steel, 0, 0, 0, 20, pulley).rotation.x = Math.PI / 2; for (let i = 0; i < 4; i++) { const b = box(0.02, 0.07, 0.03, C.black, Math.cos(i * Math.PI / 2) * 0.045, Math.sin(i * Math.PI / 2) * 0.045, -0.004, pulley); b.rotation.z = i * Math.PI / 2 + Math.PI / 2; } I.engineSpin = [pulley];
+    act('engine_console', 'engine_check', 'E: Check the Engine (under the steps)', 0, 0.62, o + 1.2, 1.1);
+  }
+  // Companionway: two little doors and a sliding hatch. Shut, they seal the cabin.
+  {
+    const y0 = W.floorY - 0.02, h = 2.432 - y0, wd = SL.hatch.hx - 0.001, // the leaves meet in the middle and reach up to the hatch
+       z = SL.roof.z1 + 0.005, leaves = [];
+    for (const s of [-1, 1]) {
+      const p = new THREE.Group(); p.position.set(s * SL.hatch.hx, y0, z); p.userData.noMerge = true; root.add(p); const cx = -s * wd / 2, b = (w, hh, d, m, x, y, zz = 0) => { const q = box(w, hh, d, m, x, y, zz, p); q.castShadow = true; return q; };
+      for (const x of [0.024, wd - 0.024]) b(0.048, h, 0.03, X.mahogany, -s * x, h / 2); for (const y of [0.04, h * 0.5, h - 0.035]) b(wd - 0.09, 0.075, 0.029, X.mahogany, cx, y); b(wd - 0.09, h * 0.44, 0.012, X.mahoganyDark, cx, h * 0.27); b(wd - 0.09, h * 0.45, 0.006, X.glass, cx, h * 0.74); if (s < 0) b(0.036, h - 0.004, 0.008, X.mahoganyDark, wd, h / 2, 0.019); // strip over the join
+      for (const y of [0.18, h - 0.18]) b(0.05, 0.03, 0.036, X.bronze, -s * 0.024, y); ball(0.016, X.bronze, -s * (wd - 0.03), h * 0.5, 0.028, p); ball(0.016, X.bronze, -s * (wd - 0.03), h * 0.5, -0.028, p); leaves.push(p);
+    }
+    const hatch = new THREE.Group(), L = SL.roof.z1 - SL.hatch.z0 + 0.07, zShut = SL.hatch.z0 + L / 2 - 0.03; hatch.position.set(0, ROOF_EDGE + 0.1, zShut); hatch.userData.noMerge = true; root.add(hatch);
+    const hb = (w, hh, d, m, x, y, zz) => { const q = box(w, hh, d, m, x, y, zz, hatch); q.castShadow = true; }; hb(0.86, 0.024, L, X.mahogany, 0, 0, 0); for (const x of [-0.41, 0.41]) hb(0.035, 0.05, L, X.mahoganyDark, x, -0.018, 0); for (const zz of [-L / 2 + 0.02, L / 2 - 0.02]) hb(0.86, 0.045, 0.035, X.mahoganyDark, 0, -0.004, zz); hb(0.72, 0.034, 0.012, X.mahoganyDark, 0, -0.032, L / 2 + 0.004); hb(0.4, 0.008, 0.36, C.white, 0, 0.014, 0); hb(0.14, 0.02, 0.025, X.bronze, 0, 0.026, L / 2 - 0.1);
+    for (const s of [-1, 1]) box(0.02, 0.1, 0.05, X.mahoganyDark, s * (SL.hatch.hx + 0.0115), 2.388, z - 0.004); // jambs carried up to the hatch
+    const col = solid(-0.4, 0.4, 0.7, 2.5, z - 0.05, z + 0.05); col.active = false;
+    I.doors.door_cockpit = { kind: 'companion', leaves, hatch, zShut, travel: 1.0, collider: col, open: true, stop: null };
+    const lbl = () => (I.doors.door_cockpit.open ? 'E: Close the Companionway' : 'E: Open the Companionway');
+    act('int_door_cockpit', 'door', lbl, 0, 1.75, o + 1.95, 1.7, { name: 'door_cockpit' }); act('int_door_cockpit_out', 'door', lbl, 0, 1.95, o + 2.35, 1.5, { name: 'door_cockpit' }, 1);
+  }
+  };
+  /** Linings, ribs, deckhead, floors and the two bulkheads. */
+  const shell = ({ locker, nose, ribs, beams, foreFloor, lids, oak = false }) => {
+  const zb = SL.roof.z1 - 0.07, bz = SL.bulk - 0.04; // aft and main bulkheads
+  { // anchor-locker bulkhead closing off the point of the bow, with a small louvred door and ring
+    const z = locker, pts = []; for (let i = 0; i <= 14; i++) { const y = mix(Math.max(FF - 0.05, SL.bottom(z) + 0.03), dy(z) - 0.06, i / 14); pts.push(new THREE.Vector2(side(z, y, 0.045), y)); } const all = [...pts, ...pts.slice().reverse().map((p) => new THREE.Vector2(-p.x, p.y))];
+    const q = add(new THREE.ShapeGeometry(new THREE.Shape(all)), X.mahogany), uv = q.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) / 1.4, uv.getX(i) / 1.4); q.position.z = z;
+    for (const x of [-0.17, 0.17]) box(0.04, 0.5, 0.02, X.mahoganyDark, x, 1.42, z + 0.012); for (const y of [1.18, 1.66]) box(0.38, 0.04, 0.02, X.mahoganyDark, 0, y, z + 0.012); for (let i = 0; i < 11; i++) box(0.3, 0.034, 0.012, X.mahogany, 0, 1.225 + i * 0.04, z + 0.012).rotation.x = 0.5; ring(0.018, 0.004, X.bronze, 0.17, 1.42, z + 0.028);
+  }
+  { const z = SL.roof.z0 + 0.03, hx = SL.roofHalf(z) - 0.03; add(sheet(12, 1, (u, v) => { const x = mix(-hx, hx, u); return [x, mix(dy(z) - 0.09, roofY(x, z) - 0.05, v), z, x / 1.4, v * 0.2]; }), X.mahogany); } // inside of the cabin front
+  for (const s of [-1, 1]) {
+    add(sheet(60, 18, (u, v) => { const z = mix(nose, zb, u), y = mix(Math.max(F - 0.02, SL.bottom(z) + 0.03), dy(z) - 0.07, v); return [s * side(z, y, 0.045), y, z, z, y]; }, s < 0), C.cream);
+    for (const y of [1.0, 1.42]) tube(Array.from({ length: 26 }, (_, i) => { const z = mix(SL.bulk + 0.05, zb - 0.02, i / 25); return [s * side(z, y, 0.052), y, z]; }), 0.013, X.mahogany, 60); // rubbing battens
+    for (let i = 0; i < ribs[2]; i++) { // forward cabin: oak and steel ribs in turn, as on the real boats
+      const z = ribs[0] + i * ribs[1], y0 = Math.max(FF, SL.bottom(z) + 0.05);
+      tube(Array.from({ length: 12 }, (_, k) => { const y = mix(y0, dy(z) - 0.08, k / 11); return [s * side(z, y, 0.062), y, z]; }), i % 2 && !oak ? 0.012 : 0.02, i % 2 && !oak ? X.iron : X.oak, 26);
+    }
+    const under = (z0, z1, inner) => add(sheet(24, 2, (u, v) => { const z = mix(z0, z1, u), a = inner(z), b = side(z, dy(z) - 0.07, 0.04); return [s * mix(a, Math.max(a + 0.01, b), v), dy(z) - 0.075, z, z, v * (b - a)]; }, s < 0), C.cream);
+    under(SL.roof.z0 - 0.02, zb + 0.02, (z) => SL.roofHalf(z) - 0.05); under(nose, SL.roof.z0 + 0.05, () => 0); // under the side decks and foredeck
+    const lid = (z0, z1, inner) => add(sheet(14, 5, (u, v) => { const z = mix(z0, z1, u), x = mix(inner, SL.roofHalf(z) - 0.04, v); return [s * x, roofY(x, z) - 0.055, z, z, x]; }, s < 0), C.cream);
+    lid(SL.roof.z0, SL.sky.z0, 0); lid(SL.sky.z0, SL.sky.z1, SL.sky.hx); lid(SL.sky.z1, SL.hatch.z0, 0); lid(SL.hatch.z0, zb + 0.05, SL.hatch.hx);
+    add(sheet(30, 1, (u, v) => { const z = mix(SL.roof.z0, zb, u); return [s * (SL.roofHalf(z) - 0.053), dy(z) - 0.1 + v * 0.2, z, z / 1.4, v * 0.14]; }, s < 0), X.mahogany); // board behind the moulding
+    tube(Array.from({ length: 14 }, (_, i) => { const z = mix(SL.roof.z0, zb, i / 13); return [s * (SL.roofHalf(z) - 0.055), dy(z) - 0.085, z]; }), 0.017, X.mahogany, 40); // moulding under the coamings
+    box(0.02, 0.09, zb - SL.hatch.z0, X.mahogany, s * SL.hatch.hx, ROOF_EDGE - 0.01, (zb + SL.hatch.z0) / 2); box(0.02, 0.1, SL.sky.z1 - SL.sky.z0, X.mahogany, s * SL.sky.hx, ROOF_EDGE + 0.02, (SL.sky.z0 + SL.sky.z1) / 2);
+    box(SL.sky.hx * 2, 0.1, 0.02, X.mahogany, 0, ROOF_EDGE + 0.02, s > 0 ? SL.sky.z1 : SL.sky.z0);
+  }
+  box(SL.hatch.hx * 2 + 0.02, 0.09, 0.02, X.mahogany, 0, ROOF_EDGE - 0.01, SL.hatch.z0);
+  for (const z of beams) { // laminated oak deckbeams
+    const hx = SL.roofHalf(z) - 0.05; add(sheet(12, 4, (u, v) => { const x = mix(-hx, hx, u), y = roofY(x, z) - 0.058, k = [[-0.024, 0], [-0.024, -0.052], [0.024, -0.052], [0.024, 0], [-0.024, 0]][Math.round(v * 4)]; return [x, y + k[1], z + k[0], x / 1.4, v * 0.15]; }), X.oak);
+  }
+  floor(SL.foreStep, zb + 0.11, F); floor(foreFloor, SL.foreStep, FF); { const r = Math.min(0.8, side(SL.foreStep, F + 0.05, 0.05)); box(r + 0.375, FF - F, 0.03, X.mahogany, (r - 0.375) / 2, (F + FF) / 2, SL.foreStep + 0.005); } rod([-0.35, FF - 0.004, SL.foreStep + 0.014], [0.76, FF - 0.004, SL.foreStep + 0.014], 0.011, X.bronze);
+  for (const z of lids) { box(0.36, 0.004, 0.36, X.mahoganyDark, 0.22, F + 0.002, z); ring(0.024, 0.005, X.bronze, 0.22, F + 0.005, z + 0.13, Math.PI / 2); } // floor hatches
+
+  const gate = arch(0.12, 0.74, F + 0.004, 2.12); // the lower corner follows the hull
   gate.splice(1, 1, ...[0.004, 0.08, 0.16, 0.24, 0.34].map((h) => [Math.min(0.74, side(bz, F + h, 0.1)), F + h]));
   across(bz, 0.045, X.mahogany, [gate]); trim(gate, bz + 0.026); trim(gate, bz - 0.026);
   solid(-1.6, 0.12, F, 1.6, bz - 0.03, bz + 0.03); solid(0.74, 1.6, F, 1.6, bz - 0.03, bz + 0.03);
   const gap = [[-SL.hatch.hx, 1.26], [SL.hatch.hx, 1.26], [SL.hatch.hx, 2.31], [-SL.hatch.hx, 2.31]]; // the way out to the cockpit
   across(zb, 0.03, X.mahogany, [gap]); solid(-1.6, -0.36, F, 1.6, zb - 0.02, zb + 0.03); solid(0.36, 1.6, F, 1.6, zb - 0.02, zb + 0.03);
+  };
+  return { M, X, root, add, box, cyl, ball, rod, tube, ring, std, F, FF, W, dy, H, C, solid, furn, act, side, pull, cabinet, soft, seatPad, backPad, pillow, books, pull_, doorFace, fiddle, floor, across, arch, trim, companion, shell };
+}
+
+export function buildSloopLayout(I) {
+  const { M, X, root, add, box, cyl, ball, rod, tube, ring, std, F, FF, W, dy, H, C, solid, furn, act, side, pull, cabinet, soft, seatPad, backPad, pillow, books, pull_, doorFace, fiddle, floor, across, arch, trim, companion, shell } = cabinKit(I);
+  // ================================================================== shell: linings, floors, bulkheads, ceiling
+  const zb = 2.13, bz = SL.bulk - 0.04;
+  shell({ locker: -5.62, nose: -6.0, ribs: [-5.55, 0.4, 8], beams: [-3.1, -2.6, -1.62, -1.06, -0.14, 0.4, 0.94], foreFloor: -3.62, lids: [-0.95, 0.62] });
   across(-1.12, 0.03, X.mahogany, [], -9, -0.32); solid(-1.6, -0.32, F, 1.6, -1.135, -1.105); // washroom wall
   for (const z of [-1.16, -2.05]) box(0.05, 2.1, 0.06, X.mahoganyDark, -0.315, F + 1.08, z);
   // The mast comes down through the cabin to the keel
@@ -118,31 +160,7 @@ export function buildSloopLayout(I) {
     const [c, x] = cv(256, 128); x.fillStyle = '#c9a052'; x.fillRect(0, 0, 256, 128); x.strokeStyle = '#4d3410'; x.lineWidth = 5; x.strokeRect(8, 8, 240, 112); x.fillStyle = '#3a270b'; x.textAlign = 'center'; x.font = 'bold 34px Georgia, serif'; x.fillText('IRONHEARTH', 128, 56); x.font = '22px Georgia, serif'; x.fillText('Ten Metre  No. 31', 128, 92);
     box(0.15, 0.075, 0.006, X.bronze, 0, 1.62, MAST_Z + 0.132); const pl = add(new THREE.PlaneGeometry(0.14, 0.066), std({ map: texOf(c), roughness: 0.35, metalness: 0.5 })); pl.position.set(0, 1.62, MAST_Z + 0.137); }
 
-  // ================================================================== companion steps with the engine under them
-  {
-    const n = 5, run = 2.22 - 1.1, rise = 1.2 / n; // treads
-    for (let i = 0; i < n; i++) { const y = F + rise * (i + 1) - 0.02, z = 1.1 + run * (i + 0.5) / n; box(0.62, 0.035, run / n + 0.05, X.oak, 0, y, z); for (let k = 0; k < 3; k++) box(0.56, 0.004, 0.012, M.darkMetal, 0, y + 0.019, z - 0.05 + k * 0.05); if (i > 1) box(0.6, rise - 0.03, 0.014, X.mahogany, 0, y - rise / 2, z - run / n / 2 + 0.02); }
-    const slope = Math.atan2(1.2, run); for (const s of [-1, 1]) { const q = box(0.035, 0.15, Math.hypot(run, 1.2) + 0.05, X.mahogany, s * 0.327, F + 0.6 - 0.05, 1.66); q.rotation.x = -slope; rod([s * 0.325, 1.02, 1.12], [s * 0.325, 1.86, 1.95], 0.014, X.bronze, root, 10); rod([s * 0.325, 1.02, 1.12], [s * 0.325, 0.2, 1.12], 0.012, X.bronze, root, 10); rod([s * 0.325, 1.86, 1.95], [s * 0.325, 1.3, 2.08], 0.012, X.bronze, root, 10); }
-    solid(0.345, 0.46, F, 1.3, 1.12, zb); solid(-0.46, -0.345, F, 1.3, 1.12, zb);
-    box(0.36, 0.26, 0.48, C.engine, 0, 0.32, 1.88); box(0.2, 0.1, 0.4, C.engine, 0, 0.49, 1.88); for (let i = 0; i < 3; i++) cyl(0.028, 0.028, 0.05, C.black, 0, 0.56, 1.74 + i * 0.13); rod([0.17, 0.42, 1.7], [0.17, 0.42, 2.08], 0.022, X.steel); box(0.42, 0.05, 0.05, C.black, 0, 0.16, 1.72);
-    const pulley = new THREE.Group(); pulley.position.set(0, 0.32, 1.625); pulley.userData.noMerge = true; root.add(pulley); cyl(0.09, 0.09, 0.025, X.steel, 0, 0, 0, 20, pulley).rotation.x = Math.PI / 2; for (let i = 0; i < 4; i++) { const b = box(0.02, 0.07, 0.03, C.black, Math.cos(i * Math.PI / 2) * 0.045, Math.sin(i * Math.PI / 2) * 0.045, -0.004, pulley); b.rotation.z = i * Math.PI / 2 + Math.PI / 2; } I.engineSpin = [pulley];
-    act('engine_console', 'engine_check', 'E: Check the Engine (under the steps)', 0, 0.62, 1.2, 1.1);
-  }
-  // Companionway: two little doors and a sliding hatch. Shut, they seal the cabin.
-  {
-    const y0 = W.floorY - 0.02, h = 2.3 - y0, wd = SL.hatch.hx - 0.015, z = SL.roof.z1 + 0.005, leaves = [];
-    for (const s of [-1, 1]) {
-      const p = new THREE.Group(); p.position.set(s * SL.hatch.hx, y0, z); p.userData.noMerge = true; root.add(p); const cx = -s * wd / 2, b = (w, hh, d, m, x, y, zz = 0) => { const q = box(w, hh, d, m, x, y, zz, p); q.castShadow = true; return q; };
-      for (const x of [0.024, wd - 0.024]) b(0.048, h, 0.03, X.mahogany, -s * x, h / 2); for (const y of [0.04, h * 0.5, h - 0.035]) b(wd - 0.09, 0.075, 0.029, X.mahogany, cx, y); b(wd - 0.09, h * 0.42, 0.012, X.mahoganyDark, cx, h * 0.27); b(wd - 0.09, h * 0.4, 0.006, X.glass, cx, h * 0.74);
-      for (const y of [0.18, h - 0.18]) b(0.05, 0.03, 0.036, X.bronze, -s * 0.024, y); ball(0.016, X.bronze, -s * (wd - 0.03), h * 0.5, 0.028, p); ball(0.016, X.bronze, -s * (wd - 0.03), h * 0.5, -0.028, p); leaves.push(p);
-    }
-    const hatch = new THREE.Group(), L = SL.roof.z1 - SL.hatch.z0 + 0.07, zShut = SL.hatch.z0 + L / 2 - 0.03; hatch.position.set(0, ROOF_EDGE + 0.1, zShut); hatch.userData.noMerge = true; root.add(hatch);
-    const hb = (w, hh, d, m, x, y, zz) => { const q = box(w, hh, d, m, x, y, zz, hatch); q.castShadow = true; }; hb(0.86, 0.024, L, X.mahogany, 0, 0, 0); for (const x of [-0.41, 0.41]) hb(0.035, 0.05, L, X.mahoganyDark, x, -0.018, 0); for (const zz of [-L / 2 + 0.02, L / 2 - 0.02]) hb(0.86, 0.045, 0.035, X.mahoganyDark, 0, -0.004, zz); hb(0.4, 0.008, 0.36, C.white, 0, 0.014, 0); hb(0.14, 0.02, 0.025, X.bronze, 0, 0.026, L / 2 - 0.1);
-    const col = solid(-0.4, 0.4, 0.7, 2.5, z - 0.05, z + 0.05); col.active = false;
-    I.doors.door_cockpit = { kind: 'companion', leaves, hatch, zShut, travel: 1.0, collider: col, open: true, stop: null };
-    const lbl = () => (I.doors.door_cockpit.open ? 'E: Close the Companionway' : 'E: Open the Companionway');
-    act('int_door_cockpit', 'door', lbl, 0, 1.75, 1.95, 1.7, { name: 'door_cockpit' }); act('int_door_cockpit_out', 'door', lbl, 0, 1.95, 2.35, 1.5, { name: 'door_cockpit' }, 1);
-  }
+  companion();
 
   // ================================================================== galley (starboard, aft)
   {
@@ -245,6 +263,7 @@ export function buildSloopLayout(I) {
   // ================================================================== forward cabin: V-berth, lockers, dog bed, sail bags
   {
     const y0 = FF, by = 0.82, z0 = -5.62, z1 = -3.56; for (const s of [-1, 1]) {
+      pull(s, -6.35, -5.25, (z) => { const y = Math.max(by + 0.03, SL.bottom(z) + 0.1), w = Math.max(0.02, side(z, y, 0.03)); return [[w, y], [0, y], [0, y - 0.01], [w, y - 0.01]]; }, X.mahogany, { n: 14 }); // closes the point of the bow under the pillows
       pull(s, z0 + 0.3, z1, (z) => [[side(z, by, 0.045), by], [0, by], [0, by - 0.03], [side(z, by - 0.03, 0.045), by - 0.03]], X.mahogany, { n: 20 });
       pull(s, z0 + 0.3, z1 + 0.02, (z) => soft([[Math.max(0.05, side(z, by + 0.1, 0.06)), by + 0.13], [0.004, by + 0.13], [0.004, by], [Math.max(0.05, side(z, by, 0.06)), by]], 0.035), C.linen, { n: 20, smooth: true });
       pull(s, -4.85, z1 + 0.035, (z) => { const h = side(z, by + 0.12, 0.05); return soft([[h, by + 0.155 + 0.012 * Math.sin(z * 9)], [s < 0 ? 0 : 0.004, by + 0.172 + 0.01 * Math.sin(z * 7 + 1)], [0.004, by + 0.05], [h, by + 0.05]], 0.03); }, s < 0 ? C.navy : C.navy, { n: 26, smooth: true });
@@ -313,7 +332,7 @@ export function buildSloopLayout(I) {
 }
 
 /** A small oil painting: 0 = a sloop at sunset, 1 = a lighthouse. */
-function picture(kind = 0) {
+export function picture(kind = 0) {
   const [c, g] = cv(256, 192), k = g.createLinearGradient(0, 0, 0, 120); k.addColorStop(0, '#355a7d'); k.addColorStop(1, '#f3c58d'); g.fillStyle = k; g.fillRect(0, 0, 256, 192); g.fillStyle = '#1f4a5e'; g.fillRect(0, 118, 256, 74);
   for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(${i % 3 ? '250,214,160' : '20,50,70'},.25)`; g.fillRect((i * 67) % 256, 120 + ((i * 31) % 70), 8 + (i % 5) * 7, 2); }
   if (kind) { g.fillStyle = '#4a3b33'; g.beginPath(); g.ellipse(170, 124, 70, 18, 0, 0, 7); g.fill(); g.fillStyle = '#f2ead8'; g.fillRect(160, 50, 20, 66); g.fillStyle = '#b13a2e'; g.fillRect(160, 66, 20, 14); g.fillRect(160, 92, 20, 12); g.fillRect(156, 42, 28, 9); } else { g.fillStyle = '#f6efdc'; g.beginPath(); g.moveTo(128, 22); g.quadraticCurveTo(174, 80, 176, 116); g.lineTo(130, 116); g.fill(); g.beginPath(); g.moveTo(122, 36); g.quadraticCurveTo(98, 84, 82, 116); g.lineTo(122, 112); g.fill(); g.fillStyle = '#2b1a12'; g.beginPath(); g.moveTo(70, 120); g.lineTo(194, 120); g.quadraticCurveTo(170, 136, 98, 134); g.fill(); g.fillRect(125, 18, 3, 102); }

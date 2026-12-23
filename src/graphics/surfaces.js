@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { heightCanvasToNormal } from '../textures.js?v=20261223204323';
+import { heightCanvasToNormal } from '../textures.js?v=20261223223119';
 
 // r30: finer surfaces for the cabin (wood veneer, bathroom tiles, teak cladding) and the step that gives every box
 // soft edges and a wood grain that keeps its real size however long the part is.

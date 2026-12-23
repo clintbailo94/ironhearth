@@ -2,7 +2,7 @@ export function createInitialGameState(config) {
   const diff = config.difficulty || 'normal';
   const mult = diff === 'calm' ? 1.35 : diff === 'harsh' ? 0.72 : 1.0;
 
-  const validBoat = ['trawler', 'sloop'].includes(config.boatType) ? config.boatType : 'catamaran';
+  const validBoat = ['trawler', 'sloop', 'ketch'].includes(config.boatType) ? config.boatType : 'catamaran';
   return {
     config: {
       boatType: validBoat,
@@ -44,10 +44,10 @@ export function createInitialGameState(config) {
       happiness: 90,
     },
     inventory: {
-      food: validBoat === 'sloop' ? 32 : Math.round(12 * mult), // r31: the sloop sets off with full stores
+      food: validBoat === 'ketch' ? 40 : validBoat === 'sloop' ? 32 : Math.round(12 * mult), // r31: the sloop sets off with full stores
       crops: Math.round(2 * mult),
       dogFood: Math.round(8 * mult),
-      water: validBoat === 'sloop' ? 100 : Math.round(64 * mult),
+      water: validBoat === 'sloop' || validBoat === 'ketch' ? 100 : Math.round(64 * mult),
       ammo: Math.round(48 * mult),
       parts: Math.round(8 * mult),
       scrap: Math.round(5 * mult),
